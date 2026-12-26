@@ -6,9 +6,11 @@ A small .NET library that lets one program run as a Windows service or from the 
 
 ## _`S1`_: Self-managed services
 
-`approved 2026-12-26`, revised (_`R1`_) and approved again 2026-12-26
+`approved 2026-12-26`, revised (_`R1`_, _`R3`_) and approved again 2026-12-26
 
 _`R1`_ 2026-12-26: several instances of one program can be installed, and whether it can run by hand next to its service is the author's choice. Caused by _`D24`_ and _`D30`_ (PLAN.md).
+
+_`R3`_ 2026-12-26: the author chooses the account of each service, and a program can have several services. Caused by _`D36`_ and _`D45`_ (PLAN.md).
 
 - _`D1`_ (live): the program detects whether the system started it as a service. It does the same work both ways.
 - _`D2`_ (live): `--install`, `--uninstall`, `--start`, `--stop`, `--restart` and `--status` manage the service, and nothing else happens then.
@@ -17,6 +19,8 @@ _`R1`_ 2026-12-26: several instances of one program can be installed, and whethe
 - _`D5`_ (live): out of scope are programs in a user's session, and anything about Family Link.
 - _`D31`_ (live): one program can be installed several times, as separate instances with their own names, when its author allows it.
 - _`D32`_ (live): the author decides whether the program can run by hand while its service runs. By default it cannot.
+- _`D34`_ (live): the author has to choose which account each service runs as. There is no default, so that full rights are always a visible choice. The library never creates, changes or deletes users.
+- _`D35`_ (live): one program can have several services, each with settings of its own.
 
 ## Size
 

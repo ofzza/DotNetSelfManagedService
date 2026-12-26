@@ -1,10 +1,12 @@
 # Plan
 
-`approved 2026-12-26`, revised (_`R2`_) and approved again 2026-12-26: the four segments, _`P1`_, _`P4`_ and _`P2`_. Each segment is planned, built and tested before the next.
+`approved 2026-12-26`, revised (_`R2`_, _`R4`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_ and _`P3`_. Each segment is planned, built and tested before the next.
 
 _`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
 
-They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_) and 3.3 (_`P3`_) of the plan of the WindowsFamilyLink repository.
+_`R4`_ 2026-12-26: _`P3`_ is now only about accounts, and leaves users to the program. Several services moved to _`P5`_. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P5`_. Caused by _`D38`_.
+
+They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_) and 3.5 (_`P5`_) of the plan of the WindowsFamilyLink repository.
 
 ## _`P1`_: One self-managed service
 
@@ -94,12 +96,57 @@ Works when a normal user can install, update and remove the example from any fol
 - [x] _`O1`_ (from _`P1`_): a service that crashes stays stopped. Should Windows start it again? Resolved by _`D22`_.
 - [x] _`O2`_ (from _`P1`_): a mistyped flag, such as `//install` or `--instal`, belongs to the program as far as the library knows, so the work runs. Should the library catch likely mistakes? Resolved by _`D23`_.
 
-## _`P3`_: Several services, limited rights
+## _`P3`_: The account of a service
 
-`draft`
+`approved 2026-12-26`
 
-Several services in one program, and a service that runs as its own limited user.
+The author of a program chooses which account its service runs as. Serves _`D34`_ (SPEC.md).
+
+```csharp
+Account = ServiceAccount.FullRights
+Account = ServiceAccount.Limited
+Account = ServiceAccount.Custom(getAccount, afterUninstall)
+```
+
+### Decisions
+
+- _`D36`_ (live): `Account` is a mandatory part of the service definition, so a program does not build without it. Rejected: full rights as the default, which nobody would notice, and limited rights as the default, which causes errors that are hard to understand.
+- _`D37`_ (live): `FullRights` is Windows' `LocalSystem`. `Limited` is the account that Windows itself manages for each service (`NT SERVICE\<service name>`), which has no password and creates no user. Each instance has its own.
+- _`D38`_ (live): with `Custom`, `--install` asks the program for the name and password of an account that exists by then. The library only passes them to Windows, and never stores or shows them. Creating users, asking for a password and choosing between accounts are up to the program. Rejected: users created by the library.
+- _`D39`_ (live): both callbacks run in the approved copy, with administrator rights. They get the program arguments, the instance, and a way to write to the terminal, as the approved copy has none of its own. For the same reason they cannot read from the terminal, so a password needs a window.
+- _`D40`_ (live): `getAccount` runs after all checks and before the first change, and can cancel the installation. When anything fails after it, including a first start that Windows refuses because of the account, everything is undone and `afterUninstall` is called, so that a program can remove a user it has just created.
+- _`D41`_ (live): Windows only starts a service with an account that has the right to "log on as a service". The library gives a custom account that right when it installs, as Windows' own Services window does. It does not take it away again, as another service may need it.
+- _`D42`_ (live): `afterUninstall` gets the arguments kept from `--install`, the arguments given with `--uninstall`, and the name of the account as Windows knows it. It runs once the service is gone and before the installed files are. With `Custom`, `--uninstall` therefore accepts program arguments. Otherwise it still refuses them. The README warns to delete only a user that the program has created itself.
+- _`D43`_ (live): an update never calls `getAccount`, and keeps a custom account and its password. When a new version changes between `FullRights` and `Limited`, the update applies that, and going back to the old version restores it. A change to or from `Custom` is refused, with the advice to uninstall first.
+- _`D44`_ (live): the account only matters for the service. By hand, the program runs as whoever starts it.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with the stand-in for Windows, including the order of the callbacks and undoing a failed installation.
+- With real services, in the virtual machine: the account that each kind really runs as, an update that changes it, a custom account with a right and a wrong password, and whether Windows creates a profile folder for a limited account. The test creates its own local user, and deletes it again. Its password is random and only held in memory.
+- The example becomes `Limited`, to show the safer choice.
+- Updated: both READMEs, with a section on choosing an account, the example, the Glossary (Account) and `AGENTS.md`.
+
+Works when the example runs with each of the three kinds in the virtual machine, and leaves no service, file or test user behind.
 
 ### Open points
 
-- [ ] _`O3`_ (from _`P4`_): a program with several services can also have instances. The names of its services have to leave room for that, such as `example.browser$test`.
+- [ ] _`O4`_ (from _`D42`_): a program that has to ask something before it is uninstalled, such as whether to keep its data, needs to be called before the service is removed, and to be able to stop. WindowsFamilyLink needs this.
+- [ ] _`O5`_ (from _`D43`_): when the password of a custom account changes, the service does not start until Windows is given the new one. Uninstalling and installing again works. Should there be a shorter way?
+
+## _`P5`_: Several services in one program
+
+`draft`. Built after _`P3`_, and planned in detail then.
+
+Serves _`D35`_ (SPEC.md).
+
+### Decisions
+
+- _`D45`_ (live): the name, description, account, work, and whether it can run by hand next to its service are set for each service separately. A program with one service keeps its simple form.
+- _`D46`_ (live): all services of a program share its files and its instance. An update replaces the files for all of them, and when one does not start, all go back to the old version.
+- _`D47`_ (live): `--install` always installs all services, with the same arguments. A program that needs different ones names them differently. All other flags, and running by hand, affect all services, or one with `--service <name>`.
+- _`D48`_ (live): Windows knows the service `web` of the program `example` as `example.web`, and as `example.web$test` in the instance `test`.
+
+### Open points
+
+- [x] _`O3`_ (from _`P4`_): a program with several services can also have instances. The names of its services have to leave room for that, such as `example.browser$test`. Resolved by _`D48`_.

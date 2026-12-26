@@ -2,9 +2,9 @@
 
 ## Next session: start here
 
-_`P1`_, _`P4`_ and _`P2`_ (`PLAN.md`) are implemented, and tested in the virtual machine. Next step: plan _`P3`_, starting with its open point.
+_`P1`_, _`P4`_ and _`P2`_ (`PLAN.md`) are implemented, and tested in the virtual machine. Next step: build _`P3`_ (accounts), which is approved. _`P5`_ (several services) follows.
 
-Next free: D34, S2, P5, O4, L1, R3, H1, K1
+Next free: D49, S2, P6, O6, L1, R5, H1, K1
 
 ## Open questions
 
@@ -28,3 +28,4 @@ Nothing.
 - 2026-12-26: _`P4`_ implemented. All 88 tests passed in the virtual machine, and both services came back after a restart of Windows. Approved: "Approve and commit".
 - 2026-12-26: _`P2`_ approved: "Approve and commit".
 - 2026-12-26: _`P2`_ implemented. All 128 tests passed in the virtual machine, and so did the approval prompt and the clean-up at a restart, by hand. Approved: "Approve and commit".
+- 2026-12-26: _`P3`_ (accounts) approved, with _`R3`_ and _`R4`_: "Approve and commit".
