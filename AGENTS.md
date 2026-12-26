@@ -98,6 +98,7 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 - **A project not listed in `DotNetSelfManagedService.slnx` is invisible to CI.** `dotnet build`/`test`/`pack` all run against the solution, so add every new project to it (`dotnet sln DotNetSelfManagedService.slnx add <path> --solution-folder <src|tests|samples>`).
 - **xUnit v3 needs the Microsoft.Testing.Platform runner**, which `global.json` selects. Without it, `dotnet test` fails on the .NET 10 SDK. With it, the solution is passed as `--solution <path>`, not as a bare argument.
 - **`Ofzza.SelfManagedService` is a namespace, so no type may have that name.** Code in another `Ofzza.*` namespace would find the namespace instead of the type. The entry point is therefore called `ServiceProgram`.
+- **`$` separates a service from its instance** (`example$test`). Instances are found by the start of their name, so nothing else may use `$` in a service name.
 - **The host hides a failed worker.** It logs the error and stops as if nothing was wrong, so `ServiceProgram` looks for failed workers itself to set the exit code.
 - **Packing:**
   - Use `None Update`, not `None Include`, to pack a file the SDK's default glob already matches. Including it a second time fails with `NETSDK1022`.

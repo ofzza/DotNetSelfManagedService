@@ -23,6 +23,42 @@ internal sealed class WindowsServiceManager : IServiceManager
     return service is null ? ServiceState.NotInstalled : ToState(Query(service).CurrentState);
   }
 
+  public IReadOnlyList<(string Name, ServiceState State)> Find(string prefix)
+  {
+    using var manager = OpenManager(ManagerAccess.Connect | ManagerAccess.Enumerate);
+    var found = new List<(string Name, ServiceState State)>();
+    var buffer = Marshal.AllocHGlobal(EnumerationBufferSize);
+    try
+    {
+      uint resume = 0;
+      bool done;
+      do
+      {
+        done = EnumServicesStatusExW(manager, 0, AllServices, AllStates, buffer, EnumerationBufferSize, out _, out var count, ref resume, null);
+        if (!done && Marshal.GetLastPInvokeError() != MoreData)
+        {
+          throw Failure("Windows did not list its services");
+        }
+        for (var i = 0; i < count; i++)
+        {
+          var service = Marshal.PtrToStructure<ListedService>(buffer + (i * Marshal.SizeOf<ListedService>()));
+          var name = Marshal.PtrToStringUni(service.Name)!;
+          // Windows ignores capitals in the names of services.
+          if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+          {
+            found.Add((name, ToState(service.Status.CurrentState)));
+          }
+        }
+      }
+      while (!done);
+      return found;
+    }
+    finally
+    {
+      Marshal.FreeHGlobal(buffer);
+    }
+  }
+
   public void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments)
   {
     using var manager = OpenManager(ManagerAccess.Connect | ManagerAccess.CreateService);
@@ -152,6 +188,9 @@ internal sealed class WindowsServiceManager : IServiceManager
     return new($"{what}: {new Win32Exception(code).Message} (code {code})", needsAdministrator: code == AccessDenied);
   }
 
+  private const int EnumerationBufferSize = 256 * 1024; // the most Windows accepts
+  private const uint AllServices = 0x30;
+  private const uint AllStates = 3;
   private const uint OwnProcess = 0x10;
   private const uint StartAutomatically = 2;
   private const uint NormalErrorControl = 1;
@@ -164,6 +203,7 @@ internal sealed class WindowsServiceManager : IServiceManager
   private const uint StateRunning = 4;
 
   private const int AccessDenied = 5;
+  private const int MoreData = 234;
   private const int AlreadyRunning = 1056;
   private const int DoesNotExist = 1060;
   private const int CannotAcceptControl = 1061;
@@ -174,6 +214,7 @@ internal sealed class WindowsServiceManager : IServiceManager
   {
     Connect = 0x1,
     CreateService = 0x2,
+    Enumerate = 0x4,
   }
 
   [Flags]
@@ -192,6 +233,14 @@ internal sealed class WindowsServiceManager : IServiceManager
     public uint Type, CurrentState, ControlsAccepted, ExitCode, ServiceExitCode, CheckPoint, WaitHint;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  private struct ListedService
+  {
+    public nint Name, DisplayName;
+    public ServiceStatus Status;
+    public uint ProcessId, Flags;
+  }
+
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   private struct ServiceDescription
   {
@@ -208,6 +257,9 @@ internal sealed class WindowsServiceManager : IServiceManager
 
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
   private static extern ServiceHandle OpenServiceW(ServiceHandle manager, string name, ServiceAccess access);
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+  private static extern bool EnumServicesStatusExW(ServiceHandle manager, uint level, uint type, uint state, nint buffer, uint size, out uint needed, out uint count, ref uint resume, string? group);
 
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
   private static extern ServiceHandle CreateServiceW(ServiceHandle manager, string name, string displayName, ServiceAccess access, uint type, uint start, uint errorControl, string commandLine, string? group, nint tag, string? dependencies, string? account, string? password);

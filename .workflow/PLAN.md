@@ -24,7 +24,7 @@ Works when the example program can be installed, restarted with Windows, stopped
 
 ## _`P4`_: Several instances of one service
 
-`approved 2026-12-26`. Built before _`P2`_, as the folders, updates and running by hand in _`P2`_ depend on the instance.
+`implemented 2026-12-26`, approved 2026-12-26. Built before _`P2`_, as the folders, updates and running by hand in _`P2`_ depend on the instance.
 
 One program can be installed several times under different names, for example a web server on port 80, and a test copy of it on port 5080. Serves _`D31`_ (SPEC.md).
 
@@ -52,7 +52,8 @@ Asks for administrator approval, copies itself to `Program Files`, updates an in
 
 ### Decisions
 
-- _`D13`_ (live, changes _`D10`_): without administrator rights, a flag that changes something shows Windows' approval prompt, and its result appears in the same terminal, with the same exit code. When the prompt is declined, or Windows cannot show one, it fails with a clear message. `--status` never asks. Rejected: showing the result in a second window, which stays the fallback if the spike fails.
+- _`D13`_ (refined by _`D33`_, changes _`D10`_): without administrator rights, a flag that changes something shows Windows' approval prompt, and its result appears in the same terminal, with the same exit code. When the prompt is declined, or Windows cannot show one, it fails with a clear message. `--status` never asks. Rejected: showing the result in a second window, which stays the fallback if the spike fails.
+  - Evidence. Spike 2026-12-26, in the virtual machine: the approved copy could reach the program that started it both by writing to its terminal and through a named pipe, and its exit code came back. Text written straight to the terminal was missing from a redirected output file, and text sent through the pipe was not. Declining the prompt is reported with its own error code (1223).
 - _`D14`_ (refined by _`D29`_, refines _`D7`_): `--install` copies the program to `Program Files\<service name>`, and the service runs from there. The original can be deleted afterwards.
 - _`D15`_ (live): the whole folder of the program is copied, or only the program file when it was built as a single file. Rejected: supporting single files only, as the service of WindowsFamilyLink needs a folder.
 - _`D16`_ (live): when the service is not installed, but its folder in `Program Files` already exists and is not empty, `--install` refuses and names the folder, instead of overwriting files that may not be its own.
@@ -62,11 +63,15 @@ Asks for administrator approval, copies itself to `Program Files`, updates an in
 - _`D20`_ (changed by _`D30`_): the service wins over running by hand. Running by hand is refused while the service runs, and ends by itself within a few seconds when the service starts. For those few seconds both can run. Two copies run by hand are not prevented. Rejected: a system-wide lock, which any user could take to keep the service from starting.
 - _`D21`_ (replaced by _`D23`_): an argument that is a management flag except for its dashes, slashes or capitals, such as `//install` or `-Install`, is refused, and the right flag is shown. Misspellings, such as `--instal`, still belong to the program. After `--install`, the program's own arguments are not checked.
 - _`D22`_ (live): Windows starts the service again after a crash: after 5 seconds, then 30 seconds, then every 5 minutes. A day without a crash starts the count over. Work that ends with an error counts as a crash. `--stop` does not.
+  - Evidence. Spike 2026-12-26, in the virtual machine, with 3 restarts allowed: failed work that ended the program normally was not started again. When it reported an exit code to Windows, it was started again all 3 times. Ending abruptly also worked, but slower. A service stopped by hand stayed stopped.
 - _`D23`_ (live, replaces _`D21`_, refines _`D6`_): a management flag is its name in any capitals, with `--`, `-` or `/` in front: `--install`, `-Install` and `/INSTALL` mean the same. `/` counts only on Windows, as `/install` is a normal path on Linux. Other prefixes, such as `//install`, are refused, and the right flag is shown. Misspellings, such as `--instal`, still belong to the program. The documentation uses `--install`, and names the other styles once.
 - _`D29`_ (live, refines _`D14`_): each instance has its own copy, in `Program Files\<service name>$<instance>`, so that updating or removing one never affects another.
 - _`D30`_ (live, changes _`D20`_): the author can allow running by hand next to the service (`AllowRunningNextToService`), for example for a second web server on another port. By default it is refused. Only the service of the same instance counts, so `--instance debug` by hand is not refused because the main service runs.
+- _`D33`_ (live, refines _`D13`_): the approved copy sends its result through a named pipe to the program that started it, which prints it, so redirecting the output works too. It never lets that program use its administrator rights. Rejected: writing straight to the terminal, as redirected output misses it.
 
 ### Spike
+
+Done on 2026-12-26: both premises hold, see the evidence under _`D13`_ and _`D22`_. Neither fallback is needed.
 
 Settles two premises before the rest is built, in the virtual machine:
 

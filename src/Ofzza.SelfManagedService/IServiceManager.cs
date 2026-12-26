@@ -20,6 +20,9 @@ internal interface IServiceManager
   /// <summary>Must work without administrator rights.</summary>
   ServiceState GetState(string name);
 
+  /// <summary>Finds the installed services whose name starts with <paramref name="prefix"/>. Must work without administrator rights.</summary>
+  IReadOnlyList<(string Name, ServiceState State)> Find(string prefix);
+
   /// <summary>Registers a service that starts with the system. Does not start it yet.</summary>
   void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments);
 

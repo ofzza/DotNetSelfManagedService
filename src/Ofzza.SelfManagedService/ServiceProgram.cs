@@ -18,39 +18,50 @@ public static class ServiceProgram
   /// <param name="configure">Adds the program's work, usually with <c>AddHostedService</c>. Not called for a management flag.</param>
   /// <param name="cancellationToken">Ends the work, in the same way as stopping the service or pressing Ctrl+C.</param>
   /// <returns>0 when it worked, 1 when it failed, and 2 when the flags make no sense together.</returns>
-  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder> configure, CancellationToken cancellationToken = default) =>
+  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder> configure, CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(configure);
+    return RunAsync(args, definition, (builder, _) => configure(builder), cancellationToken);
+  }
+
+  /// <summary>
+  /// The same, for a program that allows instances. <paramref name="configure"/> also gets the name of the
+  /// instance in lower case, or <see langword="null"/> for the main service, to keep their ports and data apart.
+  /// </summary>
+  /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
+  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default) =>
     RunAsync(args, definition, configure, ProgramEnvironment.Current(), cancellationToken);
 
-  internal static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
+  internal static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(args);
     ArgumentNullException.ThrowIfNull(definition);
     ArgumentNullException.ThrowIfNull(configure);
     definition.Validate();
 
-    var line = ManagementCommandLine.Parse(args);
+    var line = ManagementCommandLine.Parse(args, definition.AllowInstances, environment.AllowSlash);
     if (line.Error is { } error)
     {
       environment.Error.WriteLine(error);
       return ExitCodes.WrongUse;
     }
     return line.Command is { } command
-      ? new ServiceCommands(definition, environment).Execute(command, line.ProgramArguments)
-      : await RunWorkAsync(args, definition, configure, environment, cancellationToken);
+      ? new ServiceCommands(definition, line.Instance, environment).Execute(command, line.ProgramArguments)
+      : await RunWorkAsync(line, definition.ForInstance(line.Instance), configure, environment, cancellationToken);
   }
 
-  private static async Task<int> RunWorkAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
+  private static async Task<int> RunWorkAsync(ManagementCommandLine line, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     {
-      Args = args,
+      Args = [.. line.ProgramArguments],
       // A service starts in the system's own folder. Using the program's folder both ways means that
       // appsettings.json is found, and that running by hand behaves the same as the service.
       ContentRootPath = AppContext.BaseDirectory,
     });
     // Does nothing unless the system started the program as a service.
     builder.Services.AddWindowsService(options => options.ServiceName = definition.Name);
-    configure(builder);
+    configure(builder, line.Instance);
 
     using var host = builder.Build();
     await host.StartAsync(cancellationToken);

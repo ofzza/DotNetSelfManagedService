@@ -13,11 +13,14 @@ public sealed class ServiceProgramTests
   private readonly StringWriter _error = new();
 
   private Task<int> Run(string[] args, Action<HostApplicationBuilder> configure, IServiceManager? services = null) =>
-    ServiceProgram.RunAsync(args, Definition, builder =>
+    Run(args, Definition, (builder, _) => configure(builder), services);
+
+  private Task<int> Run(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, IServiceManager? services = null) =>
+    ServiceProgram.RunAsync(args, definition, (builder, instance) =>
     {
       builder.Logging.ClearProviders();
-      configure(builder);
-    }, new(services, "example.exe", _output, _error), TestContext.Current.CancellationToken);
+      configure(builder, instance);
+    }, new(services, "example.exe", true, _output, _error), TestContext.Current.CancellationToken);
 
   [Fact]
   public async Task WithoutAManagementFlag_TheWorkRunsWithTheProgramsArguments()
@@ -51,6 +54,25 @@ public sealed class ServiceProgramTests
     Assert.Equal(["stop"], services.Calls);
   }
 
+  [Theory]
+  [InlineData("test", "--instance", "test", "--data", "D:\\Data")]
+  [InlineData(null, "--data", "D:\\Data")]
+  public async Task TheWork_KnowsItsInstance(string? expected, params string[] args)
+  {
+    string? instance = "not set up";
+    string? data = null;
+
+    var exitCode = await Run(args, Definition with { AllowInstances = true }, (builder, name) =>
+    {
+      instance = name;
+      builder.Services.AddHostedService(services => new Work(services, configuration => data = configuration["data"]));
+    });
+
+    Assert.Equal(ExitCodes.Done, exitCode);
+    Assert.Equal(expected, instance);
+    Assert.Equal("D:\\Data", data);
+  }
+
   [Fact]
   public async Task FlagsThatMakeNoSenseTogether_DoNothing()
   {
@@ -66,8 +88,9 @@ public sealed class ServiceProgramTests
   [InlineData("")]
   [InlineData("a/b")]
   [InlineData("a\\b")]
+  [InlineData("a$b")]
   public async Task AServiceNameTheSystemWouldRefuse_IsRefusedUpFront(string name) =>
-    await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name }, _ => { }, TestContext.Current.CancellationToken));
+    await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name }, (HostApplicationBuilder _) => { }, TestContext.Current.CancellationToken));
 
   /// <summary>Does one thing, then ends the program.</summary>
   private sealed class Work(IServiceProvider services, Action<IConfiguration> action) : BackgroundService

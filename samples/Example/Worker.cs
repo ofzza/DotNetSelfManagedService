@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Example;
 
 /// <summary>
-/// Writes a line to the file given with <c>--file</c> every few seconds. The same class does the work as a
+/// Writes a line to its file every few seconds. The same class does the work as a
 /// service and from the command line.
 /// </summary>
 internal sealed class Worker(IConfiguration configuration, ILogger<Worker> logger) : BackgroundService
@@ -15,7 +15,7 @@ internal sealed class Worker(IConfiguration configuration, ILogger<Worker> logge
 
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
-    var file = configuration["file"] ?? Path.Combine(AppContext.BaseDirectory, "example.log");
+    var file = configuration["file"]!;
     logger.LogInformation("Writing to {File}", file);
     while (!stoppingToken.IsCancellationRequested)
     {

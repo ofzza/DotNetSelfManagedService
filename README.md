@@ -48,6 +48,8 @@ The program then runs by hand, or manages itself as a service:
 .\example.exe --uninstall
 ```
 
+The same program can also be installed several times, as [separate instances](./src/Ofzza.SelfManagedService/README.md#several-instances) with their own names.
+
 Changing a service needs a terminal opened as administrator. See the [library's README](./src/Ofzza.SelfManagedService/README.md) for all the details, and [samples/Example](./samples/Example/README.md) for a complete program.
 
 Only Windows services are supported for now. On other systems, the program can only be run by hand.

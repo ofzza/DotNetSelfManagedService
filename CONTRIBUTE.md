@@ -43,11 +43,13 @@ The decisions are kept apart from the operating system. `ServiceCommands` decide
 
 Terms used across code, comments and documentation. Use them as defined here. A new concept is added to this list in the change that introduces it (an agent proposes it first, see [WORKFLOW.md](./WORKFLOW.md) › "Glossary").
 
-| Term              | Meaning                                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Management flag   | One of `--install`, `--uninstall`, `--start`, `--stop`, `--restart` and `--status`, which the library handles itself. |
-| Program arguments | All other arguments. They belong to the program, and are kept for the service when given with `--install`.            |
-| Work              | What the program is for: the hosted services it adds. The same, by hand and as a service.                             |
+| Term              | Meaning                                                                                                                             |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Management flag   | One of `--install`, `--uninstall`, `--start`, `--stop`, `--restart` and `--status`, in any style, which the library handles itself. |
+| Program arguments | All other arguments. They belong to the program, and are kept for the service when given with `--install`.                          |
+| Main service      | The service installed without a name of its own.                                                                                    |
+| Instance          | A further copy of the same service, installed under its own name with `--instance`.                                                 |
+| Work              | What the program is for: the hosted services it adds. The same, by hand and as a service.                                           |
 
 <!-- <@ofzza/repo-skill:contribute> Managed by the repo skill: this tag marks where its Workflow section starts. -->
 

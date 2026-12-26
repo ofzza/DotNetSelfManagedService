@@ -3,9 +3,14 @@ namespace Ofzza.SelfManagedService;
 /// <summary>How a program is known to the system once it is installed as a service.</summary>
 public sealed record ServiceDefinition
 {
+  internal const int MaxInstanceLength = 32;
   private const int MaxNameLength = 256;
+  private const char InstanceSeparator = '$';
 
-  /// <summary>The unique name of the service, used by the system's own tools. It must not change between versions.</summary>
+  /// <summary>
+  /// The unique name of the service, used by the system's own tools. It must not change between versions, and
+  /// cannot contain <c>$</c>, which separates it from the name of an instance.
+  /// </summary>
   public required string Name { get; init; }
 
   /// <summary>The name shown to people, or <see langword="null"/> to show <see cref="Name"/>.</summary>
@@ -14,12 +19,34 @@ public sealed record ServiceDefinition
   /// <summary>One or two sentences on what the service does.</summary>
   public string? Description { get; init; }
 
+  /// <summary>
+  /// Whether the program can be installed several times, with <c>--instance &lt;name&gt;</c>. The program has to
+  /// keep the ports, data and logs of its instances apart. While this is off, <c>--instance</c> belongs to the
+  /// program, like any other argument.
+  /// </summary>
+  public bool AllowInstances { get; init; }
+
+  /// <summary>What the names of all instances start with.</summary>
+  internal string InstancePrefix => Name + InstanceSeparator;
+
   /// <summary>Checked up front, as the system only reports a bad name with a general error.</summary>
   internal void Validate()
   {
-    if (string.IsNullOrWhiteSpace(Name) || Name.Length > MaxNameLength || Name.AsSpan().ContainsAny('/', '\\'))
+    var maxLength = AllowInstances ? MaxNameLength - MaxInstanceLength - 1 : MaxNameLength;
+    if (string.IsNullOrWhiteSpace(Name) || Name.Length > maxLength || Name.AsSpan().ContainsAny('/', '\\', InstanceSeparator))
     {
-      throw new ArgumentException($"A service name needs 1 to {MaxNameLength} characters, and no slashes: '{Name}'.");
+      throw new ArgumentException($"A service name needs 1 to {maxLength} characters, and no slashes or '{InstanceSeparator}': '{Name}'.");
     }
   }
+
+  /// <summary>The definition of one instance, or of the main service when it is <see langword="null"/>.</summary>
+  internal ServiceDefinition ForInstance(string? instance) => instance is null
+    ? this
+    : this with { Name = InstancePrefix + instance, DisplayName = $"{DisplayName ?? Name} ({instance})" };
+
+  /// <summary>Only allows what is safe in a service name, a folder name and on a command line.</summary>
+  internal static bool IsInstanceName(string name) =>
+    name.Length is > 0 and <= MaxInstanceLength
+    && char.IsAsciiLetterOrDigit(name[0])
+    && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 }
