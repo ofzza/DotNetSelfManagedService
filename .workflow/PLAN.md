@@ -1,6 +1,6 @@
 # Plan
 
-`approved 2026-12-26`, revised (_`R2`_) and approved again 2026-12-26: the four segments, _`P1`_ and _`P4`_. Each segment is planned, built and tested before the next.
+`approved 2026-12-26`, revised (_`R2`_) and approved again 2026-12-26: the four segments, _`P1`_, _`P4`_ and _`P2`_. Each segment is planned, built and tested before the next.
 
 _`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
 
@@ -46,7 +46,7 @@ Works when the main service and an instance of the example run side by side in t
 
 ## _`P2`_: Easy and safe to install
 
-`draft`
+`approved 2026-12-26`
 
 Asks for administrator approval, copies itself to `Program Files`, updates an installed version, starts again after a crash, and never runs next to the service. Serves _`S1`_.
 
