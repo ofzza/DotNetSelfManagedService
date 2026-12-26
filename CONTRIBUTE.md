@@ -35,13 +35,19 @@ samples/                Sample projects demonstrating usage
 
 Every project lives in its own directory under `src/`, `tests/` or `samples/`, is registered in the solution, and documents itself in its own `README.md`.
 
+### Architecture
+
+The decisions are kept apart from the operating system. `ServiceCommands` decides what a management flag does, and only talks to a system through `IServiceManager`. Another system can be supported by adding another implementation, without changing the rest or the public API.
+
 ### Glossary
 
 Terms used across code, comments and documentation. Use them as defined here. A new concept is added to this list in the change that introduces it (an agent proposes it first, see [WORKFLOW.md](./WORKFLOW.md) › "Glossary").
 
-| Term  | Meaning |
-| ----- | ------- |
-| _TBD_ | _TBD_   |
+| Term              | Meaning                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Management flag   | One of `--install`, `--uninstall`, `--start`, `--stop`, `--restart` and `--status`, which the library handles itself. |
+| Program arguments | All other arguments. They belong to the program, and are kept for the service when given with `--install`.            |
+| Work              | What the program is for: the hosted services it adds. The same, by hand and as a service.                             |
 
 <!-- <@ofzza/repo-skill:contribute> Managed by the repo skill: this tag marks where its Workflow section starts. -->
 

@@ -25,7 +25,32 @@ Requires `net10.0` or later.
 
 # Usage
 
-There is nothing to use yet. The library is being written.
+Give your program's `Main` to the library, with the name of the service and the work it does:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Ofzza.SelfManagedService;
+
+return await ServiceProgram.RunAsync(args, new()
+{
+  Name = "example",
+  DisplayName = "Example service",
+  Description = "Shows how a self-managed service works.",
+}, builder => builder.Services.AddHostedService<Worker>());
+```
+
+The program then runs by hand, or manages itself as a service:
+
+```powershell
+.\example.exe              # run by hand
+.\example.exe --install    # install as a service, and start it
+.\example.exe --status     # also: --start, --stop, --restart
+.\example.exe --uninstall
+```
+
+Changing a service needs a terminal opened as administrator. See the [library's README](./src/Ofzza.SelfManagedService/README.md) for all the details, and [samples/Example](./samples/Example/README.md) for a complete program.
+
+Only Windows services are supported for now. On other systems, the program can only be run by hand.
 
 # Development
 
@@ -42,7 +67,7 @@ Requires the .NET 10 SDK.
 | `global.json`     | Selects the test runner that xUnit v3 needs              |
 
 - `dotnet build DotNetSelfManagedService.slnx` - builds every project.
-- `dotnet test --solution DotNetSelfManagedService.slnx` - runs every test project.
+- `dotnet test --solution DotNetSelfManagedService.slnx` - runs every test project. The test that installs a real service is skipped unless it is [switched on](./tests/Ofzza.SelfManagedService.Tests/README.md).
 - `./scripts/pack.sh` - packs every packable project, in Release, into `artifacts/packages`. Extra arguments are passed on to `dotnet pack`, e.g. `./scripts/pack.sh -p:Version=0.2.0`.
 
 GitHub Actions runs restore, build, test and pack on every pull request targeting, and every push to, `master` or `develop`, on both Ubuntu and Windows.

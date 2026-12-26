@@ -75,6 +75,7 @@ Each new project gets its own directory under `src/`, `tests/` or `samples/`, na
 
 xUnit v3 (`xunit.v3`, `xunit.runner.visualstudio` and `Microsoft.NET.Test.Sdk`), with `using Xunit` as a global `<Using>` in each test project.
 
+- `RealServiceTests` installs a real Windows service. Never set `SELF_MANAGED_SERVICE_TESTS` on a developer's PC: only in a virtual machine or in CI.
 - Each tested project gets its own test project, `tests/<Project>.Tests`, referencing it with a `ProjectReference`.
 - Test methods are named as a sentence split by underscores: `Subject_Behaviour` / `Subject_Behaviour_AndMore`, e.g. `AnEmptyInput_ProducesNothing`.
 - Tests carry comments explaining _why_ they exist when the name does not: a regression, an edge case, or a test guarding a gotcha (link it: `See AGENTS.md › <gotcha title>`).
@@ -96,6 +97,8 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 - **Line endings are pinned to LF by `.gitattributes`.** Without it, a Windows checkout (`core.autocrlf=true`, the default on GitHub's Windows runners) converts text files to CRLF, and anything comparing against file contents or multi-line literals behaves differently per platform.
 - **A project not listed in `DotNetSelfManagedService.slnx` is invisible to CI.** `dotnet build`/`test`/`pack` all run against the solution, so add every new project to it (`dotnet sln DotNetSelfManagedService.slnx add <path> --solution-folder <src|tests|samples>`).
 - **xUnit v3 needs the Microsoft.Testing.Platform runner**, which `global.json` selects. Without it, `dotnet test` fails on the .NET 10 SDK. With it, the solution is passed as `--solution <path>`, not as a bare argument.
+- **`Ofzza.SelfManagedService` is a namespace, so no type may have that name.** Code in another `Ofzza.*` namespace would find the namespace instead of the type. The entry point is therefore called `ServiceProgram`.
+- **The host hides a failed worker.** It logs the error and stops as if nothing was wrong, so `ServiceProgram` looks for failed workers itself to set the exit code.
 - **Packing:**
   - Use `None Update`, not `None Include`, to pack a file the SDK's default glob already matches. Including it a second time fails with `NETSDK1022`.
   - A `PackagePath` for a single file should be the full destination path, not a directory. A path ending in a separator appends the file's project-relative path, which nests it (e.g. `build/build/...`).
@@ -106,7 +109,7 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request targeting `master` or `develop`, and on every push to either. It runs on an `[ubuntu-latest, windows-latest]` matrix with `fail-fast: false`. Steps: `dotnet restore DotNetSelfManagedService.slnx` → `dotnet build -c Release --no-restore` → `dotnet test --solution DotNetSelfManagedService.slnx -c Release --no-build` → `./scripts/pack.sh`. The `.nupkg` and `.snupkg` files are uploaded as the `packages` artifact from the ubuntu leg, and a run that packs nothing is not an error. In-progress runs are cancelled only for pull requests, never for `master`.
+`.github/workflows/ci.yml` runs on every pull request targeting `master` or `develop`, and on every push to either. It runs on an `[ubuntu-latest, windows-latest]` matrix with `fail-fast: false`. Steps: `dotnet restore DotNetSelfManagedService.slnx` → `dotnet build -c Release --no-restore` → `dotnet test --solution DotNetSelfManagedService.slnx -c Release --no-build` → `./scripts/pack.sh`. On Windows, the tests also install and remove a real service. The `.nupkg` and `.snupkg` files are uploaded as the `packages` artifact from the ubuntu leg, and a run that packs nothing is not an error. In-progress runs are cancelled only for pull requests, never for `master`.
 
 `.github/dependabot.yml` opens weekly NuGet and github-actions updates against `develop`. All NuGet updates are grouped into one pull request.
 

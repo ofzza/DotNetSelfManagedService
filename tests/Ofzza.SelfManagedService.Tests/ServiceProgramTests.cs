@@ -1,0 +1,82 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Ofzza.SelfManagedService.Tests;
+
+public sealed class ServiceProgramTests
+{
+  private static readonly ServiceDefinition Definition = new() { Name = "example" };
+
+  private readonly StringWriter _output = new();
+  private readonly StringWriter _error = new();
+
+  private Task<int> Run(string[] args, Action<HostApplicationBuilder> configure, IServiceManager? services = null) =>
+    ServiceProgram.RunAsync(args, Definition, builder =>
+    {
+      builder.Logging.ClearProviders();
+      configure(builder);
+    }, new(services, "example.exe", _output, _error), TestContext.Current.CancellationToken);
+
+  [Fact]
+  public async Task WithoutAManagementFlag_TheWorkRunsWithTheProgramsArguments()
+  {
+    string? seen = null;
+
+    var exitCode = await Run(["--data", "D:\\Data"], builder => builder.Services.AddHostedService(services => new Work(services, configuration => seen = configuration["data"])));
+
+    Assert.Equal(ExitCodes.Done, exitCode);
+    Assert.Equal("D:\\Data", seen);
+  }
+
+  // The host itself only logs the error and stops, which would look like success to a script.
+  [Fact]
+  public async Task WorkThatFails_GivesAFailingExitCode()
+  {
+    var exitCode = await Run([], builder => builder.Services.AddHostedService(services => new Work(services, _ => throw new InvalidOperationException("broken"))));
+
+    Assert.Equal(ExitCodes.Failed, exitCode);
+    Assert.Contains("stopped because of an error", _error.ToString(), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task AManagementFlag_NeverStartsTheWork()
+  {
+    var services = new FakeServiceManager(ServiceState.Running);
+
+    var exitCode = await Run(["--stop"], _ => Assert.Fail("The work was set up."), services);
+
+    Assert.Equal(ExitCodes.Done, exitCode);
+    Assert.Equal(["stop"], services.Calls);
+  }
+
+  [Fact]
+  public async Task FlagsThatMakeNoSenseTogether_DoNothing()
+  {
+    var services = new FakeServiceManager(ServiceState.Running);
+
+    var exitCode = await Run(["--stop", "--start"], _ => Assert.Fail("The work was set up."), services);
+
+    Assert.Equal(ExitCodes.WrongUse, exitCode);
+    Assert.Empty(services.Calls);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("a/b")]
+  [InlineData("a\\b")]
+  public async Task AServiceNameTheSystemWouldRefuse_IsRefusedUpFront(string name) =>
+    await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name }, _ => { }, TestContext.Current.CancellationToken));
+
+  /// <summary>Does one thing, then ends the program.</summary>
+  private sealed class Work(IServiceProvider services, Action<IConfiguration> action) : BackgroundService
+  {
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+      action(services.GetRequiredService<IConfiguration>());
+      services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+      return Task.CompletedTask;
+    }
+  }
+}

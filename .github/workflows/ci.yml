@@ -38,7 +38,10 @@ jobs:
       # Builds src, tests and samples
       - run: dotnet build DotNetSelfManagedService.slnx -c Release --no-restore
 
+      # The Windows machine is thrown away afterwards, so the tests may install a real service there
       - run: dotnet test --solution DotNetSelfManagedService.slnx -c Release --no-build
+        env:
+          SELF_MANAGED_SERVICE_TESTS: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
 
       # Proves every packable project still packs
       - run: ./scripts/pack.sh

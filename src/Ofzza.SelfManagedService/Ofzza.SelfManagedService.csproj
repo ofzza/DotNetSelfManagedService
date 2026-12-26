@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Not net10.0-windows: running by hand works on every system, and only managing the service needs Windows -->
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Ofzza.SelfManagedService</PackageId>
+    <Version>0.1.0-alpha.1</Version>
+    <Authors>ofzza</Authors>
+    <Description>Lets one .NET program run as a Windows service or from the command line, and install, start, stop and remove itself as a service.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageTags>windows-service;service;hosting;cli</PackageTags>
+    <PackageProjectUrl>https://github.com/ofzza/DotNetSelfManagedService</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ofzza/DotNetSelfManagedService</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <!-- Symbols ship as a separate .snupkg. A CI build keeps the packing machine's folder names out of them. -->
+  <PropertyGroup>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <ContinuousIntegrationBuild Condition="'$(ContinuousIntegrationBuild)' == '' And '$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+    <None Include="..\..\LICENSE.md" Pack="true" PackagePath="LICENSE.md" Visible="false" />
+    <None Include="..\..\icon.png" Pack="true" PackagePath="icon.png" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <!-- The tests replace Windows with a stand-in, which is not part of the public API -->
+    <InternalsVisibleTo Include="Ofzza.SelfManagedService.Tests" />
+  </ItemGroup>
+
+</Project>
