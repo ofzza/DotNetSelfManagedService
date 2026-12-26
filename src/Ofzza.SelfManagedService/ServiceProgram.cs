@@ -1,3 +1,4 @@
+using System.ServiceProcess;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -29,8 +30,12 @@ public static class ServiceProgram
   /// instance in lower case, or <see langword="null"/> for the main service, to keep their ports and data apart.
   /// </summary>
   /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
-  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default) =>
-    RunAsync(args, definition, configure, ProgramEnvironment.Current(), cancellationToken);
+  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(args);
+    var (arguments, environment) = ApprovedCopy.Connect(args, ProgramEnvironment.Current());
+    return RunAsync(arguments, definition, configure, environment, cancellationToken);
+  }
 
   internal static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
@@ -46,12 +51,19 @@ public static class ServiceProgram
       return ExitCodes.WrongUse;
     }
     return line.Command is { } command
-      ? new ServiceCommands(definition, line.Instance, environment).Execute(command, line.ProgramArguments)
+      ? new ServiceCommands(definition, line.Instance, environment).Execute(command, line.ProgramArguments, args)
       : await RunWorkAsync(line, definition.ForInstance(line.Instance), configure, environment, cancellationToken);
   }
 
   private static async Task<int> RunWorkAsync(ManagementCommandLine line, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
+    var byHandOnly = !environment.IsService && !definition.AllowRunningNextToService;
+    if (byHandOnly && ServiceRuns(definition.Name, environment))
+    {
+      environment.Error.WriteLine($"{definition.Name} already runs as a service. Stop it first with --stop{(line.Instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {line.Instance}")}, to run it by hand.");
+      return ExitCodes.Failed;
+    }
+
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     {
       Args = [.. line.ProgramArguments],
@@ -64,15 +76,68 @@ public static class ServiceProgram
     configure(builder, line.Instance);
 
     using var host = builder.Build();
+    var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+    lifetime.ApplicationStopping.Register(() =>
+    {
+      // Without an exit code, Windows takes failed work for a normal end, and does not start the service again.
+      if (OperatingSystem.IsWindows() && HasFailed(host) && host.Services.GetService<IHostLifetime>() is ServiceBase service)
+      {
+        service.ExitCode = ExitCodes.Failed;
+      }
+    });
     await host.StartAsync(cancellationToken);
+    if (byHandOnly)
+    {
+      _ = EndWhenServiceStartsAsync(definition.Name, environment, lifetime);
+    }
     await host.WaitForShutdownAsync(cancellationToken);
 
-    // The host logs a failed worker and stops as if nothing was wrong, so the exit code has to be found here.
-    var failed = host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Any(s => s.ExecuteTask is { IsFaulted: true });
+    var failed = HasFailed(host);
     if (failed)
     {
       environment.Error.WriteLine($"{definition.Name} stopped because of an error.");
     }
     return failed ? ExitCodes.Failed : ExitCodes.Done;
+  }
+
+  /// <summary>The host logs a failed worker and stops as if nothing was wrong, so it has to be found here.</summary>
+  private static bool HasFailed(IHost host) =>
+    host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Any(s => s.ExecuteTask is { IsFaulted: true });
+
+  private static bool ServiceRuns(string name, ProgramEnvironment environment)
+  {
+    try
+    {
+      return environment.Services?.GetState(name) is not (null or ServiceState.NotInstalled or ServiceState.Stopped);
+    }
+    catch (ServiceManagerException)
+    {
+      // Not knowing is no reason to refuse to run.
+      return false;
+    }
+  }
+
+  /// <summary>
+  /// The service never waits for a program that runs by hand, as any user could then keep it from starting. So
+  /// it is the program that has to notice the service.
+  /// </summary>
+  private static async Task EndWhenServiceStartsAsync(string name, ProgramEnvironment environment, IHostApplicationLifetime lifetime)
+  {
+    using var timer = new PeriodicTimer(environment.WatchInterval);
+    try
+    {
+      while (await timer.WaitForNextTickAsync(lifetime.ApplicationStopping))
+      {
+        if (ServiceRuns(name, environment))
+        {
+          environment.Output.WriteLine($"{name} was started as a service, so this copy ends.");
+          lifetime.StopApplication();
+          return;
+        }
+      }
+    }
+    catch (OperationCanceledException)
+    {
+    }
   }
 }

@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 
 namespace Ofzza.SelfManagedService;
@@ -14,6 +17,28 @@ internal static class WindowsCommandLine
   /// </remarks>
   public static string Join(string programPath, IEnumerable<string> arguments) =>
     string.Join(' ', arguments.Select(Quote).Prepend($"\"{programPath}\""));
+
+  /// <summary>Takes a command line apart in the same way as Windows does for the program.</summary>
+  [SupportedOSPlatform("windows")]
+  public static string[] Split(string commandLine)
+  {
+    var array = CommandLineToArgvW(commandLine, out var count);
+    if (array == 0)
+    {
+      throw new Win32Exception();
+    }
+    try
+    {
+      return [.. Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(array, i * IntPtr.Size))!)];
+    }
+    finally
+    {
+      Marshal.FreeHGlobal(array);
+    }
+  }
+
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+  private static extern nint CommandLineToArgvW(string commandLine, out int count);
 
   /// <summary>
   /// Backslashes only have a special meaning before a quote, where each one has to be doubled. That includes

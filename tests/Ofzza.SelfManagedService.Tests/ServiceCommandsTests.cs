@@ -5,29 +5,25 @@ public sealed class ServiceCommandsTests
   private readonly StringWriter _output = new();
   private readonly StringWriter _error = new();
 
-  private int Execute(ManagementCommand command, IServiceManager? services, string? programPath = "example.exe", params string[] arguments) =>
-    new ServiceCommands(new() { Name = "example" }, null, new(services, programPath, true, _output, _error)).Execute(command, arguments);
+  private int Execute(ManagementCommand command, IServiceManager? services, string? programPath = "example.exe", bool canAsk = true) =>
+    new ServiceCommands(new() { Name = "example" }, null, new() { Services = services, ProgramPath = programPath, CanAskForApproval = canAsk, Output = _output, Error = _error })
+      .Execute(command, [], [ManagementCommandLine.FlagOf(command), "--all"]);
 
   private int ExecuteWithInstances(ManagementCommand command, string? instance, IServiceManager services, params string[] arguments) =>
-    new ServiceCommands(new() { Name = "example", DisplayName = "Example service", AllowInstances = true }, instance, new(services, "example.exe", true, _output, _error)).Execute(command, arguments);
+    new ServiceCommands(new() { Name = "example", DisplayName = "Example service", AllowInstances = true }, instance, new() { Services = services, ProgramPath = InstalledProgram(services, instance), Output = _output, Error = _error })
+      .Execute(command, arguments, []);
+
+  /// <summary>Started from where it is installed, so that these tests need no files. InstallationTests has the rest.</summary>
+  private static string InstalledProgram(IServiceManager services, string? instance) =>
+    Path.Combine(services.InstallRoot, instance is null ? "example" : $"example${instance}", "example.exe");
 
   [Fact]
   public void Install_CreatesTheServiceWithItsArguments_AndStartsIt()
   {
     var services = new FakeServiceManager();
 
-    Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services, "example.exe", "--data", "D:\\Data"));
-    Assert.Equal(["create example () example.exe [--data|D:\\Data]", "start"], services.Calls);
-  }
-
-  [Fact]
-  public void Install_RefusesToReplaceAnInstalledService()
-  {
-    var services = new FakeServiceManager(ServiceState.Running);
-
-    Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Install, services));
-    Assert.Empty(services.Calls);
-    Assert.Contains("already installed", _error.ToString(), StringComparison.Ordinal);
+    Assert.Equal(ExitCodes.Done, ExecuteWithInstances(ManagementCommand.Install, null, services, "--data", "D:\\Data"));
+    Assert.Equal(["create example (Example service) [--data|D:\\Data]", "start"], services.Calls);
   }
 
   // Started as "dotnet example.dll", the running program is dotnet, which must not become the service.
@@ -48,7 +44,7 @@ public sealed class ServiceCommandsTests
   {
     var services = new FakeServiceManager { Refusal = new("it stopped again"), RefusedAction = "start" };
 
-    Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Install, services));
+    Assert.Equal(ExitCodes.Failed, ExecuteWithInstances(ManagementCommand.Install, null, services));
     Assert.Contains("Installed example", _output.ToString(), StringComparison.Ordinal);
     Assert.Contains("it stopped again", _error.ToString(), StringComparison.Ordinal);
   }
@@ -84,13 +80,57 @@ public sealed class ServiceCommandsTests
     Assert.Contains("--install", _error.ToString(), StringComparison.Ordinal);
   }
 
-  [Fact]
-  public void MissingAdministratorRights_AreExplained()
+  [Theory]
+  [InlineData(ManagementCommand.Install, ServiceState.NotInstalled)]
+  [InlineData(ManagementCommand.Install, ServiceState.Running)]
+  [InlineData(ManagementCommand.Uninstall, ServiceState.Running)]
+  [InlineData(ManagementCommand.Start, ServiceState.Stopped)]
+  [InlineData(ManagementCommand.Stop, ServiceState.Running)]
+  [InlineData(ManagementCommand.Restart, ServiceState.Running)]
+  internal void WithoutAdministratorRights_TheWholeCommandLineIsRepeatedWithThem(ManagementCommand command, ServiceState state)
   {
-    var services = new FakeServiceManager(ServiceState.Running) { Refusal = new("code 5", needsAdministrator: true) };
+    var services = new FakeServiceManager(state) { HasAdministratorRights = false };
+
+    Assert.Equal(7, Execute(command, services));
+    Assert.Equal([$"ask {ManagementCommandLine.FlagOf(command)}|--all"], services.Calls);
+    Assert.Contains("said by the approved copy", _output.ToString(), StringComparison.Ordinal);
+  }
+
+  // A prompt that leads to nothing teaches people to approve without reading.
+  [Theory]
+  [InlineData(ManagementCommand.Status, ServiceState.Running)]
+  [InlineData(ManagementCommand.Uninstall, ServiceState.NotInstalled)]
+  [InlineData(ManagementCommand.Start, ServiceState.Running)]
+  [InlineData(ManagementCommand.Start, ServiceState.NotInstalled)]
+  [InlineData(ManagementCommand.Stop, ServiceState.Stopped)]
+  internal void WhenNothingWouldChange_NobodyIsAsked(ManagementCommand command, ServiceState state)
+  {
+    var services = new FakeServiceManager(state) { HasAdministratorRights = false };
+
+    Execute(command, services);
+
+    Assert.Empty(services.Calls);
+  }
+
+  [Fact]
+  public void ADeclinedPrompt_IsExplained()
+  {
+    var services = new FakeServiceManager(ServiceState.Running) { HasAdministratorRights = false, Refusal = new("They were not approved.") };
 
     Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Stop, services));
-    Assert.Contains("--stop needs administrator rights", _error.ToString(), StringComparison.Ordinal);
+    Assert.Contains("--stop needs administrator rights. They were not approved.", _error.ToString(), StringComparison.Ordinal);
+  }
+
+  [Theory]
+  [InlineData("example.exe", false)]
+  [InlineData("dotnet.exe", true)]
+  public void WhenAskingMakesNoSense_TheTerminalIsSuggested(string programPath, bool canAsk)
+  {
+    var services = new FakeServiceManager(ServiceState.Running) { HasAdministratorRights = false };
+
+    Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Stop, services, programPath, canAsk));
+    Assert.Empty(services.Calls);
+    Assert.Contains("Open a terminal as administrator", _error.ToString(), StringComparison.Ordinal);
   }
 
   [Fact]
@@ -106,7 +146,7 @@ public sealed class ServiceCommandsTests
     var services = new FakeServiceManager();
 
     Assert.Equal(ExitCodes.Done, ExecuteWithInstances(ManagementCommand.Install, "test", services, "--port", "5080"));
-    Assert.Equal(["create example$test (Example service (test)) example.exe [--instance|test|--port|5080]", "start"], services.Calls);
+    Assert.Equal(["create example$test (Example service (test)) [--instance|test|--port|5080]", "start"], services.Calls);
   }
 
   [Fact]

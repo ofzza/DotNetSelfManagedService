@@ -46,7 +46,7 @@ Works when the main service and an instance of the example run side by side in t
 
 ## _`P2`_: Easy and safe to install
 
-`approved 2026-12-26`
+`implemented 2026-12-26`, approved 2026-12-26
 
 Asks for administrator approval, copies itself to `Program Files`, updates an installed version, starts again after a crash, and never runs next to the service. Serves _`S1`_.
 

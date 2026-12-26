@@ -20,7 +20,7 @@ public sealed class ServiceProgramTests
     {
       builder.Logging.ClearProviders();
       configure(builder, instance);
-    }, new(services, "example.exe", true, _output, _error), TestContext.Current.CancellationToken);
+    }, new() { Services = services, ProgramPath = "example.exe", AllowSlash = true, WatchInterval = TimeSpan.FromMilliseconds(20), Output = _output, Error = _error }, TestContext.Current.CancellationToken);
 
   [Fact]
   public async Task WithoutAManagementFlag_TheWorkRunsWithTheProgramsArguments()
@@ -91,6 +91,50 @@ public sealed class ServiceProgramTests
   [InlineData("a$b")]
   public async Task AServiceNameTheSystemWouldRefuse_IsRefusedUpFront(string name) =>
     await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name }, (HostApplicationBuilder _) => { }, TestContext.Current.CancellationToken));
+
+  [Theory]
+  [InlineData(ServiceState.Running)]
+  [InlineData(ServiceState.Starting)]
+  internal async Task ByHand_TheProgramIsRefused_WhileItsServiceRuns(ServiceState state)
+  {
+    var exitCode = await Run([], _ => Assert.Fail("The work was set up."), new FakeServiceManager(state));
+
+    Assert.Equal(ExitCodes.Failed, exitCode);
+    Assert.Contains("already runs as a service", _error.ToString(), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ByHand_TheProgramRunsNextToItsService_WhenTheAuthorAllowsIt()
+  {
+    var ran = false;
+
+    var exitCode = await Run([], Definition with { AllowRunningNextToService = true },
+      (builder, _) => builder.Services.AddHostedService(services => new Work(services, _ => ran = true)), new FakeServiceManager(ServiceState.Running));
+
+    Assert.Equal(ExitCodes.Done, exitCode);
+    Assert.True(ran);
+  }
+
+  [Fact]
+  public async Task ByHand_TheProgramEnds_WhenItsServiceStarts()
+  {
+    var services = new FakeServiceManager(ServiceState.Stopped);
+
+    var exitCode = await Run([], builder => builder.Services.AddHostedService(_ => new EndlessWork(() => services.State = ServiceState.Running)), services)
+      .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+    Assert.Equal(ExitCodes.Done, exitCode);
+    Assert.Contains("this copy ends", _output.ToString(), StringComparison.Ordinal);
+  }
+
+  private sealed class EndlessWork(Action begin) : BackgroundService
+  {
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+      begin();
+      return Task.Delay(Timeout.Infinite, stoppingToken);
+    }
+  }
 
   /// <summary>Does one thing, then ends the program.</summary>
   private sealed class Work(IServiceProvider services, Action<IConfiguration> action) : BackgroundService

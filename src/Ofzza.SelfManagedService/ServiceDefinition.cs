@@ -26,6 +26,12 @@ public sealed record ServiceDefinition
   /// </summary>
   public bool AllowInstances { get; init; }
 
+  /// <summary>
+  /// Whether the program can run by hand while its service runs, for example as a second web server on another
+  /// port. While this is off, running by hand is refused, and ends when the service starts.
+  /// </summary>
+  public bool AllowRunningNextToService { get; init; }
+
   /// <summary>What the names of all instances start with.</summary>
   internal string InstancePrefix => Name + InstanceSeparator;
 

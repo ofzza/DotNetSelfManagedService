@@ -17,11 +17,18 @@ internal sealed class Worker(IConfiguration configuration, ILogger<Worker> logge
   {
     var file = configuration["file"]!;
     logger.LogInformation("Writing to {File}", file);
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+    // Shows what happens when the work of a service fails.
+    var failAt = configuration.GetValue<int?>("fail-after") is { } seconds ? DateTime.UtcNow.AddSeconds(seconds) : DateTime.MaxValue;
     while (!stoppingToken.IsCancellationRequested)
     {
       var line = $"{DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}  running as {Environment.UserName}";
       await File.AppendAllTextAsync(file, line + Environment.NewLine, stoppingToken);
       await Task.Delay(Interval, stoppingToken);
+      if (DateTime.UtcNow > failAt)
+      {
+        throw new InvalidOperationException("Failed on purpose, because of --fail-after.");
+      }
     }
   }
 }

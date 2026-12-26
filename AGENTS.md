@@ -99,7 +99,9 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 - **xUnit v3 needs the Microsoft.Testing.Platform runner**, which `global.json` selects. Without it, `dotnet test` fails on the .NET 10 SDK. With it, the solution is passed as `--solution <path>`, not as a bare argument.
 - **`Ofzza.SelfManagedService` is a namespace, so no type may have that name.** Code in another `Ofzza.*` namespace would find the namespace instead of the type. The entry point is therefore called `ServiceProgram`.
 - **`$` separates a service from its instance** (`example$test`). Instances are found by the start of their name, so nothing else may use `$` in a service name.
-- **The host hides a failed worker.** It logs the error and stops as if nothing was wrong, so `ServiceProgram` looks for failed workers itself to set the exit code.
+- **The host hides a failed worker.** It logs the error and stops as if nothing was wrong, so `ServiceProgram` looks for failed workers itself to set the exit code. It also gives that code to Windows, which otherwise does not start the service again.
+- **Never make the service wait for something that any user can create**, such as a named lock or a file. Any user could then keep it from starting. That is why a program run by hand looks for the service, and not the other way round.
+- **After `InstalledFiles.Remove`, the running program may have lost its own files**, so it can load no new assembly. Keep it the last step, and only write text after it.
 - **Packing:**
   - Use `None Update`, not `None Include`, to pack a file the SDK's default glob already matches. Including it a second time fails with `NETSDK1022`.
   - A `PackagePath` for a single file should be the full destination path, not a directory. A path ending in a separator appends the file's project-relative path, which nests it (e.g. `build/build/...`).

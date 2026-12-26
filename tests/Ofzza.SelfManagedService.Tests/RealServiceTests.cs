@@ -10,6 +10,7 @@ namespace Ofzza.SelfManagedService.Tests;
 public sealed class RealServiceTests : IDisposable
 {
   private const string NotEnabled = "Installs a real Windows service. Set SELF_MANAGED_SERVICE_TESTS=1 to run it, as administrator.";
+  private const string Name = "SelfManagedServiceExample";
   private static readonly string Program = Path.Combine(AppContext.BaseDirectory, "Example.exe");
 
   // The space checks that the command line survives being stored by Windows.
@@ -27,7 +28,7 @@ public sealed class RealServiceTests : IDisposable
 
     Run(0, "is running", "--install", "--file", file);
     Run(0, "installed: running", "--status");
-    Run(1, "already installed", "--install");
+    Run(1, "already runs as a service");
     WaitForNewLine(file);
 
     Run(0, "has stopped", "--stop");
@@ -64,6 +65,77 @@ public sealed class RealServiceTests : IDisposable
     Run(0, "Example is not installed", "--status");
   }
 
+  [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AnUpdate_KeepsTheArguments_AndABrokenOneIsUndone()
+  {
+    var file = Path.Combine(_folder.FullName, "example.log");
+    var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
+    Run(0, installed, "--install", "--file", file);
+    var leftover = Path.Combine(installed, "only in the old version.txt");
+    File.WriteAllText(leftover, "");
+
+    Run(1, "The old version of SelfManagedServiceExample is back, and running", "--install", "--file", file, "--fail-after", "1");
+    Assert.True(File.Exists(leftover), "The old files were not put back.");
+    WaitForNewLine(file, Lines(file));
+
+    Run(0, "Updated", "--install");
+    Assert.False(File.Exists(leftover), "The old files were not replaced.");
+    WaitForNewLine(file, Lines(file));
+
+    Run(0, "Removed", "--uninstall");
+    Assert.False(Directory.Exists(installed), "The installed files are still there.");
+  }
+
+  [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AServiceThatFails_IsStartedAgain()
+  {
+    var file = Path.Combine(_folder.FullName, "example.log");
+
+    Run(0, "is running", "--install", "--file", file, "--fail-after", "2");
+    var clock = Stopwatch.StartNew();
+    while (!Start("--status").Text.Contains("installed: stopped", StringComparison.Ordinal))
+    {
+      Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), "The service did not fail.");
+      Thread.Sleep(200);
+    }
+    WaitForNewLine(file, Lines(file));
+  }
+
+  [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AProgramRunByHand_EndsWhenItsServiceStarts()
+  {
+    var file = Path.Combine(_folder.FullName, "by hand.log");
+    Run(0, "is running", "--install", "--file", Path.Combine(_folder.FullName, "example.log"));
+    Run(0, "has stopped", "--stop");
+
+    using var byHand = Process.Start(new ProcessStartInfo(Program, ["--file", file]))!;
+    WaitForNewLine(file);
+    Run(0, "is running", "--start");
+
+    var ended = byHand.WaitForExit(TimeSpan.FromSeconds(20));
+    if (!ended)
+    {
+      byHand.Kill();
+    }
+    Assert.True(ended, "The program run by hand did not end.");
+    Assert.Equal(0, byHand.ExitCode);
+  }
+
+  // Leaves a few files in Program Files that Windows deletes at the next restart.
+  [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
+  public void TheInstalledCopy_CanRemoveItself_AndBeInstalledAgain()
+  {
+    var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name, "Example.exe");
+    Run(0, "is running", "--install", "--file", Path.Combine(_folder.FullName, "example.log"));
+
+    var (exitCode, text) = StartProgram(installed, "--uninstall");
+    Assert.True(exitCode == 0 && text.Contains("when the system is restarted", StringComparison.Ordinal), $"--uninstall gave {exitCode}: {text}");
+    Run(0, "is not installed", "--status");
+    Assert.False(File.Exists(installed));
+
+    Run(0, "is running", "--install");
+  }
+
   public void Dispose()
   {
     if (Enabled)
@@ -81,9 +153,11 @@ public sealed class RealServiceTests : IDisposable
     Assert.True(actual == exitCode && text.Contains(message, StringComparison.Ordinal), $"{string.Join(" ", arguments)} gave {actual}, not {exitCode} with '{message}': {text}");
   }
 
-  private static (int ExitCode, string Text) Start(params string[] arguments)
+  private static (int ExitCode, string Text) Start(params string[] arguments) => StartProgram(Program, arguments);
+
+  private static (int ExitCode, string Text) StartProgram(string program, params string[] arguments)
   {
-    using var process = Process.Start(new ProcessStartInfo(Program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+    using var process = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
     var error = process.StandardError.ReadToEndAsync();
     var output = process.StandardOutput.ReadToEnd();
     process.WaitForExit();

@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace Ofzza.SelfManagedService.Tests;
 
 public sealed class WindowsCommandLineTests
@@ -25,26 +23,14 @@ public sealed class WindowsCommandLineTests
   [Fact(Skip = "Asks Windows to take the command line apart", SkipUnless = nameof(IsWindows))]
   public void Windows_ReadsTheSameArgumentsBack()
   {
+    if (!OperatingSystem.IsWindows())
+    {
+      return;
+    }
     string[] arguments = ["--data", @"D:\My Data\", "", "say \"hi\"", "a\\\"b", @"\\server\share\", "tab\there", "ž"];
 
-    Assert.Equal([Program, .. arguments], Split(WindowsCommandLine.Join(Program, arguments)));
+    Assert.Equal([Program, .. arguments], WindowsCommandLine.Split(WindowsCommandLine.Join(Program, arguments)));
   }
 
   public static bool IsWindows => OperatingSystem.IsWindows();
-
-  private static string[] Split(string commandLine)
-  {
-    var array = CommandLineToArgvW(commandLine, out var count);
-    try
-    {
-      return [.. Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(array, i * IntPtr.Size))!)];
-    }
-    finally
-    {
-      Marshal.FreeHGlobal(array);
-    }
-  }
-
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
-  private static extern nint CommandLineToArgvW(string commandLine, out int count);
 }

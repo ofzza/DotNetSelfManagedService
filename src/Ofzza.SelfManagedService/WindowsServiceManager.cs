@@ -17,6 +17,16 @@ internal sealed class WindowsServiceManager : IServiceManager
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
   private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
+  /// <summary>The time a new version has to keep running to be accepted. Shorter than the wait after a crash.</summary>
+  private static readonly TimeSpan ProofTime = TimeSpan.FromSeconds(5);
+
+  public string InstallRoot => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+  public bool HasAdministratorRights => Environment.IsPrivilegedProcess;
+
+  public int RunAsAdministrator(string programPath, IReadOnlyList<string> arguments, TextWriter output, TextWriter error) =>
+    ApprovedCopy.RunAsync(arguments, all => StartAsAdministratorAsync(programPath, all), output, error).GetAwaiter().GetResult();
+
   public ServiceState GetState(string name)
   {
     using var service = TryOpen(name, ServiceAccess.QueryStatus);
@@ -66,7 +76,7 @@ internal sealed class WindowsServiceManager : IServiceManager
       manager,
       definition.Name,
       definition.DisplayName ?? definition.Name,
-      ServiceAccess.ChangeConfig,
+      ServiceAccess.ChangeConfig | ServiceAccess.Start,
       OwnProcess,
       StartAutomatically,
       NormalErrorControl,
@@ -80,13 +90,67 @@ internal sealed class WindowsServiceManager : IServiceManager
     {
       throw Failure($"Windows could not create {definition.Name}");
     }
-    if (definition.Description is { } text)
+    Configure(service, definition, restartAfterCrash: true);
+  }
+
+  public (string ProgramPath, IReadOnlyList<string> Arguments) GetProgram(string name)
+  {
+    using var service = Open(name, ServiceAccess.QueryConfig);
+    _ = QueryServiceConfigW(service, 0, 0, out var size);
+    var buffer = Marshal.AllocHGlobal((int)size);
+    try
     {
-      var description = new ServiceDescription { Text = text };
-      if (!ChangeServiceConfig2W(service, DescriptionLevel, ref description))
+      if (!QueryServiceConfigW(service, buffer, size, out _))
       {
-        throw Failure($"{definition.Name} was installed, but Windows did not accept its description");
+        throw Failure($"Windows did not say what {name} runs");
       }
+      var parts = WindowsCommandLine.Split(Marshal.PtrToStringUni(Marshal.PtrToStructure<ServiceConfig>(buffer).CommandLine)!);
+      return (parts[0], parts[1..]);
+    }
+    finally
+    {
+      Marshal.FreeHGlobal(buffer);
+    }
+  }
+
+  public void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, bool restartAfterCrash)
+  {
+    // Windows wants the right to start a service from whoever tells it to do so after a crash.
+    using var service = Open(definition.Name, ServiceAccess.ChangeConfig | ServiceAccess.Start);
+    if (!ChangeServiceConfigW(service, NoChange, NoChange, NoChange, WindowsCommandLine.Join(programPath, arguments), null, 0, null, null, null, definition.DisplayName ?? definition.Name))
+    {
+      throw Failure($"Windows could not change {definition.Name}");
+    }
+    Configure(service, definition, restartAfterCrash);
+  }
+
+  /// <summary>What Windows only accepts for a service that exists already.</summary>
+  private static void Configure(ServiceHandle service, ServiceDefinition definition, bool restartAfterCrash)
+  {
+    var description = new ServiceDescription { Text = definition.Description ?? "" };
+    if (!ChangeServiceConfig2W(service, DescriptionLevel, ref description))
+    {
+      throw Failure($"Windows did not accept the description of {definition.Name}");
+    }
+
+    // The last one is repeated for every further crash, until there was none for a day.
+    CrashAction[] actions = restartAfterCrash
+      ? [new(RestartService, 5_000), new(RestartService, 30_000), new(RestartService, 300_000)]
+      : [new(DoNothing, 0)];
+    var pinned = GCHandle.Alloc(actions, GCHandleType.Pinned);
+    try
+    {
+      var crashes = new CrashActions { ResetSeconds = 24 * 60 * 60, Count = (uint)actions.Length, Actions = pinned.AddrOfPinnedObject() };
+      // Also when the program ends by itself with an exit code, as failed work does.
+      var alsoWithExitCode = 1;
+      if (!ChangeServiceConfig2W(service, CrashActionsLevel, ref crashes) || !ChangeServiceConfig2W(service, CrashActionsFlagLevel, ref alsoWithExitCode))
+      {
+        throw Failure($"Windows did not accept what to do when {definition.Name} crashes");
+      }
+    }
+    finally
+    {
+      pinned.Free();
     }
   }
 
@@ -136,12 +200,43 @@ internal sealed class WindowsServiceManager : IServiceManager
     }
   }
 
-  private static bool WaitUntil(Func<bool> condition)
+  public bool StaysRunning(string name) => !WaitUntil(() => GetState(name) != ServiceState.Running, ProofTime);
+
+  public void DeleteAtRestart(string path)
+  {
+    if (!MoveFileExW(path, null, DelayUntilRestart))
+    {
+      throw Failure($"Windows did not agree to delete {path} at the next restart");
+    }
+  }
+
+  private static async Task<int> StartAsAdministratorAsync(string programPath, IReadOnlyList<string> arguments)
+  {
+    try
+    {
+      using var process = Process.Start(new ProcessStartInfo(programPath, arguments)
+      {
+        UseShellExecute = true, // the only way to get Windows' prompt
+        Verb = "runas",
+        WindowStyle = ProcessWindowStyle.Hidden,
+      }) ?? throw new ServiceManagerException("Windows did not start the program.");
+      await process.WaitForExitAsync();
+      return process.ExitCode;
+    }
+    catch (Win32Exception e)
+    {
+      throw new ServiceManagerException(e.NativeErrorCode == Declined
+        ? "They were not approved."
+        : $"Windows could not ask for approval: {e.Message} Open a terminal as administrator and try again.");
+    }
+  }
+
+  private static bool WaitUntil(Func<bool> condition, TimeSpan? timeout = null)
   {
     var clock = Stopwatch.StartNew();
     while (!condition())
     {
-      if (clock.Elapsed > Timeout)
+      if (clock.Elapsed > (timeout ?? Timeout))
       {
         return false;
       }
@@ -194,7 +289,13 @@ internal sealed class WindowsServiceManager : IServiceManager
   private const uint OwnProcess = 0x10;
   private const uint StartAutomatically = 2;
   private const uint NormalErrorControl = 1;
+  private const uint NoChange = 0xFFFFFFFF;
   private const uint DescriptionLevel = 1;
+  private const uint CrashActionsLevel = 2;
+  private const uint CrashActionsFlagLevel = 4;
+  private const uint DoNothing = 0;
+  private const uint RestartService = 1;
+  private const uint DelayUntilRestart = 4;
   private const uint ControlStop = 1;
 
   private const uint StateStopped = 1;
@@ -208,6 +309,7 @@ internal sealed class WindowsServiceManager : IServiceManager
   private const int DoesNotExist = 1060;
   private const int CannotAcceptControl = 1061;
   private const int NotActive = 1062;
+  private const int Declined = 1223;
 
   [Flags]
   private enum ManagerAccess : uint
@@ -220,6 +322,7 @@ internal sealed class WindowsServiceManager : IServiceManager
   [Flags]
   private enum ServiceAccess : uint
   {
+    QueryConfig = 0x1,
     ChangeConfig = 0x2,
     QueryStatus = 0x4,
     Start = 0x10,
@@ -247,6 +350,27 @@ internal sealed class WindowsServiceManager : IServiceManager
     public string Text;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  private struct ServiceConfig
+  {
+    public uint Type, Start, ErrorControl;
+    public nint CommandLine, Group;
+    public uint Tag;
+    public nint Dependencies, Account, DisplayName;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private record struct CrashAction(uint Type, uint DelayMilliseconds);
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct CrashActions
+  {
+    public uint ResetSeconds;
+    public nint RestartMessage, Command;
+    public uint Count;
+    public nint Actions;
+  }
+
   private sealed class ServiceHandle() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true)
   {
     protected override bool ReleaseHandle() => CloseServiceHandle(handle);
@@ -266,6 +390,21 @@ internal sealed class WindowsServiceManager : IServiceManager
 
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
   private static extern bool ChangeServiceConfig2W(ServiceHandle service, uint level, ref ServiceDescription description);
+
+  [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
+  private static extern bool ChangeServiceConfig2W(ServiceHandle service, uint level, ref CrashActions actions);
+
+  [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
+  private static extern bool ChangeServiceConfig2W(ServiceHandle service, uint level, ref int flag);
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+  private static extern bool ChangeServiceConfigW(ServiceHandle service, uint type, uint start, uint errorControl, string commandLine, string? group, nint tag, string? dependencies, string? account, string? password, string displayName);
+
+  [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
+  private static extern bool QueryServiceConfigW(ServiceHandle service, nint buffer, uint size, out uint needed);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+  private static extern bool MoveFileExW(string from, string? to, uint flags);
 
   [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
   private static extern bool StartServiceW(ServiceHandle service, uint count, nint arguments);

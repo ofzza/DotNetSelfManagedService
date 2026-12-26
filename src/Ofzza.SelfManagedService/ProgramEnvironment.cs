@@ -1,13 +1,44 @@
+using Microsoft.Extensions.Hosting.WindowsServices;
+
 namespace Ofzza.SelfManagedService;
 
 /// <summary>What the library needs from the outside, so that tests can replace it.</summary>
-/// <param name="Services">The system's services, or <see langword="null"/> on a system that is not supported yet.</param>
-/// <param name="ProgramPath">The file the system has to start.</param>
-/// <param name="AllowSlash">Whether flags can start with a slash, as is usual on Windows.</param>
-/// <param name="Output">Where results go.</param>
-/// <param name="Error">Where problems go.</param>
-internal sealed record ProgramEnvironment(IServiceManager? Services, string? ProgramPath, bool AllowSlash, TextWriter Output, TextWriter Error)
+internal sealed record ProgramEnvironment
 {
-  public static ProgramEnvironment Current() =>
-    new(OperatingSystem.IsWindows() ? new WindowsServiceManager() : null, Environment.ProcessPath, OperatingSystem.IsWindows(), Console.Out, Console.Error);
+  /// <summary>The system's services, or <see langword="null"/> on a system that is not supported yet.</summary>
+  public IServiceManager? Services { get; init; }
+
+  /// <summary>The file the system has to start.</summary>
+  public string? ProgramPath { get; init; }
+
+  /// <summary>The folder that belongs to the program, or <see langword="null"/> when the program is a single file.</summary>
+  public string? ProgramFolder { get; init; }
+
+  /// <summary>Whether flags can start with a slash, as is usual on Windows.</summary>
+  public bool AllowSlash { get; init; }
+
+  /// <summary>Whether the system started the program as a service.</summary>
+  public bool IsService { get; init; }
+
+  /// <summary>Off in the copy that was approved, so that it can never ask again.</summary>
+  public bool CanAskForApproval { get; init; } = true;
+
+  /// <summary>How often running by hand looks whether the service has started.</summary>
+  public TimeSpan WatchInterval { get; init; } = TimeSpan.FromSeconds(2);
+
+  /// <summary>Where results go.</summary>
+  public TextWriter Output { get; init; } = Console.Out;
+
+  /// <summary>Where problems go.</summary>
+  public TextWriter Error { get; init; } = Console.Error;
+
+  public static ProgramEnvironment Current() => new()
+  {
+    Services = OperatingSystem.IsWindows() ? new WindowsServiceManager() : null,
+    ProgramPath = Environment.ProcessPath,
+    // The parts of a program that was built as a single file have no place of their own.
+    ProgramFolder = typeof(ProgramEnvironment).Assembly.Location.Length == 0 ? null : AppContext.BaseDirectory,
+    AllowSlash = OperatingSystem.IsWindows(),
+    IsService = WindowsServiceHelpers.IsWindowsService(),
+  };
 }

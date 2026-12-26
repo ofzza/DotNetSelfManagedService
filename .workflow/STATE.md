@@ -2,7 +2,7 @@
 
 ## Next session: start here
 
-_`P1`_ and _`P4`_ (`PLAN.md`) are implemented, and tested in the virtual machine. Next step: build _`P2`_, which is approved. Its spike is done.
+_`P1`_, _`P4`_ and _`P2`_ (`PLAN.md`) are implemented, and tested in the virtual machine. Next step: plan _`P3`_, starting with its open point.
 
 Next free: D34, S2, P5, O4, L1, R3, H1, K1
 
@@ -27,3 +27,4 @@ Nothing.
 - 2026-12-26: spike of _`P2`_ run: the approved copy can report back, and Windows starts failed work again when it reports an exit code.
 - 2026-12-26: _`P4`_ implemented. All 88 tests passed in the virtual machine, and both services came back after a restart of Windows. Approved: "Approve and commit".
 - 2026-12-26: _`P2`_ approved: "Approve and commit".
+- 2026-12-26: _`P2`_ implemented. All 128 tests passed in the virtual machine, and so did the approval prompt and the clean-up at a restart, by hand. Approved: "Approve and commit".

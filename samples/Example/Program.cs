@@ -10,7 +10,11 @@ return await ServiceProgram.RunAsync(args, new()
   AllowInstances = true,
 }, (builder, instance) =>
 {
-  // Every instance gets a file of its own, unless one was chosen with --file.
-  builder.Configuration["file"] ??= Path.Combine(AppContext.BaseDirectory, instance is null ? "example.log" : $"example-{instance}.log");
+  // Not next to the program, as an update replaces that whole folder. Every instance and account gets a file of
+  // its own, unless one was chosen with --file.
+  builder.Configuration["file"] ??= Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+    "SelfManagedServiceExample",
+    $"{instance ?? "main"} {Environment.UserName}.log");
   builder.Services.AddHostedService<Worker>();
 });
