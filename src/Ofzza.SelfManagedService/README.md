@@ -28,15 +28,17 @@ return await ServiceProgram.RunAsync(args, new()
 | `example.exe --stop`           | Stops it, until it is started again or Windows restarts                                  |
 | `example.exe --restart`        | Stops it and starts it again                                                             |
 | `example.exe --status`         | Says whether it is installed and running                                                 |
+| `example.exe --help`           | Shows what the program offers                                                            |
 
-- **Flags can be written in the Linux and the Windows style**, in any capitals: `--install`, `-Install` and `/INSTALL` mean the same. The slash only works on Windows, as `/install` is a normal path elsewhere. The library takes these names in every style, so a program cannot use them for something else.
-- **Windows asks for approval** when a flag needs administrator rights and the terminal does not have them. The result appears in the same terminal. `--status`, and flags that find nothing left to do, never ask.
+- **Flags can be written in the Linux and the Windows style**, in any capitals: `--install`, `-Install` and `/INSTALL` mean the same. `-h`, `-?` and `/?` also show the help. The slash only works on Windows, as `/install` is a normal path elsewhere. The library takes these names in every style, so a program cannot use them for something else.
+- **Windows asks for approval** when a flag needs administrator rights and the terminal does not have them. The result appears in the same terminal. `--help`, `--status`, and flags that find nothing left to do, never ask.
 - **`--install` copies the program** to `Program Files\<service name>`, where only administrators can change it, and the service runs from there. The original can be deleted afterwards. The whole folder of the program is copied, so keep it in a folder of its own. For a program built as a single file, only that file is copied.
 - **`--install` over an installed version updates it.** Everything in the installed folder is replaced, so keep settings and data elsewhere, such as in `ProgramData`. If the new version does not start, or stops again within 5 seconds, the old one is put back.
 - **Arguments given with `--install` are kept**, and passed to the service each time it starts: `example.exe --install --data D:\Data`. An update keeps them too, unless it is given new ones, which replace all of them. Never put a password or other secret there, as every user of the PC can read them.
 - **`--uninstall` removes the service and its copy** of the program, but no data. When it is started from the installed folder, a few files are still in use, and Windows removes them at the next restart.
 - **Windows starts the service again after a crash**, or when its work ends with an error: after 5 seconds, then 30 seconds, then every 5 minutes. A day without a crash starts the count over.
 - **The service wins over running by hand.** While it runs, running the program by hand is refused, and a program that already runs by hand ends within a few seconds after the service starts. Set `AllowRunningNextToService` for a program that can do both at once. Instances do not get in each other's way.
+- **`--help` wins over everything else** on the command line, so `--install --help` installs nothing. It shows the names, description and account from the definition. Describe the program's own arguments in `ArgumentsHelp`, as the library does not know them. That text is shown as it is.
 - **The account of the service** is up to the program, see [Choosing an account](#choosing-an-account).
 - **The exit code** is 0 when it worked, 1 when it failed (also when the work ended with an error), and 2 when the flags make no sense together. Asking for something that is already so, such as stopping a stopped service, counts as worked.
 - **On other systems**, running by hand works, and the management flags say that the system is not supported yet.
@@ -119,6 +121,7 @@ return await ServiceProgram.RunAsync(args, new()
 | `ProgramEnvironment.cs`    | What the library needs from outside, so that tests can replace it              |
 | `ServiceAccount.cs`        | The public choice of an account                                                |
 | `WindowsAccounts.cs`       | How Windows names the accounts, and the right they need                        |
+| `HelpText.cs`              | What `--help` shows                                                            |
 | `InstalledFiles.cs`        | The copy in `Program Files`: installing, updating, going back and removing     |
 | `ApprovedCopy.cs`          | Passes on what the copy with administrator rights says                         |
 | `IServiceManager.cs`       | The services of one system. Everything specific to a system is behind it       |

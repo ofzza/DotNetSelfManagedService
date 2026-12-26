@@ -9,6 +9,10 @@ return await ServiceProgram.RunAsync(args, new()
   Description = "Writes the time to a file every few seconds.",
   Account = ServiceAccount.Limited,
   AllowInstances = true,
+  ArgumentsHelp = """
+      --file <path>           Where to write, instead of a file in ProgramData
+      --fail-after <seconds>  Fail after this time, to see the service start again
+    """,
 }, (builder, instance) =>
 {
   // Not next to the program, as an update replaces that whole folder. Every instance and account gets a file of

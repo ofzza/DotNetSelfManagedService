@@ -6,7 +6,8 @@ namespace Ofzza.SelfManagedService;
 
 /// <summary>
 /// Runs a program as a service or from the command line, and lets it manage itself as a service through
-/// <c>--install</c>, <c>--uninstall</c>, <c>--start</c>, <c>--stop</c>, <c>--restart</c> and <c>--status</c>.
+/// <c>--install</c>, <c>--uninstall</c>, <c>--start</c>, <c>--stop</c>, <c>--restart</c> and <c>--status</c>. <c>--help</c>
+/// shows what it offers.
 /// </summary>
 public static class ServiceProgram
 {
@@ -56,8 +57,13 @@ public static class ServiceProgram
     var line = ManagementCommandLine.Parse(args, definition.AllowInstances, environment.AllowSlash, definition.Account.AfterUninstall is not null);
     if (line.Error is { } error)
     {
-      environment.Error.WriteLine(error);
+      environment.Error.WriteLine($"{error} See {ManagementCommandLine.FlagOf(ManagementCommand.Help)}.");
       return ExitCodes.WrongUse;
+    }
+    if (line.Command == ManagementCommand.Help)
+    {
+      HelpText.Write(definition, environment);
+      return ExitCodes.Done;
     }
     return line.Command is { } command
       ? new ServiceCommands(definition, line.Instance, environment).Execute(command, line.ProgramArguments, args)

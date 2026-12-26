@@ -8,6 +8,7 @@ internal enum ManagementCommand
   Stop,
   Restart,
   Status,
+  Help,
 }
 
 /// <summary>A command line, split into what this library handles and what belongs to the program.</summary>
@@ -21,7 +22,11 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
   private const string InstanceName = "instance";
 
   private static readonly Dictionary<string, ManagementCommand> Commands =
-    Enum.GetValues<ManagementCommand>().ToDictionary(c => c.ToString(), StringComparer.OrdinalIgnoreCase);
+    new(Enum.GetValues<ManagementCommand>().ToDictionary(c => c.ToString()), StringComparer.OrdinalIgnoreCase)
+    {
+      ["h"] = ManagementCommand.Help,
+      ["?"] = ManagementCommand.Help,
+    };
 
   public static string FlagOf(ManagementCommand command) => $"--{command.ToString().ToLowerInvariant()}";
 
@@ -31,6 +36,12 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
   /// <param name="allowUninstallArguments">Whether the program does something with arguments given with <c>--uninstall</c>.</param>
   public static ManagementCommandLine Parse(IReadOnlyList<string> args, bool allowInstances, bool allowSlash, bool allowUninstallArguments = false)
   {
+    // Before anything can be wrong with the other arguments, as this is what somebody tries who is lost.
+    if (args.Any(a => Split(a, allowSlash) is ("--" or "-" or "/", var flag, null) && Commands.TryGetValue(flag, out var help) && help == ManagementCommand.Help))
+    {
+      return new(ManagementCommand.Help, null, [], null);
+    }
+
     var commands = new List<(ManagementCommand Command, string Text)>();
     var instances = new List<string>();
     var rest = new List<string>();

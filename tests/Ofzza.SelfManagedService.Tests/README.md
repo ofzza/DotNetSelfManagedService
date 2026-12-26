@@ -2,6 +2,7 @@
 
 | File                            | Tests                                                                                                          |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `HelpTests.cs`                  | What `--help` shows, and that it never does anything else                                                      |
 | `ManagementCommandLineTests.cs` | Which arguments belong to the library, and which to the program                                                |
 | `ServiceCommandsTests.cs`       | What each management flag does, with `FakeServiceManager` as Windows                                           |
 | `ServiceProgramTests.cs`        | Running the work, and the exit codes                                                                           |

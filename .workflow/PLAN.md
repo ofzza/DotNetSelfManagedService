@@ -141,7 +141,7 @@ Works when the example runs with each of the three kinds in the virtual machine,
 
 ## _`P6`_: Help
 
-`approved 2026-12-26`. Built before _`P5`_, which adds its services to it.
+`implemented 2026-12-26`, approved 2026-12-26. Built before _`P5`_, which adds its services to it.
 
 `--help` shows what a program offers. Serves _`D51`_ (SPEC.md).
 

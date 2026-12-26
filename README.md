@@ -46,6 +46,7 @@ The program then runs by hand, or manages itself as a service:
 .\example.exe              # run by hand
 .\example.exe --install    # install as a service, and start it
 .\example.exe --status     # also: --start, --stop, --restart
+.\example.exe --help       # shows everything the program offers
 .\example.exe --uninstall
 ```
 

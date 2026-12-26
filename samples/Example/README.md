@@ -5,6 +5,7 @@ The smallest useful self-managed service. It writes the time, and the account it
 ```powershell
 .\Example.exe --file C:\Temp\example.log            # by hand, until Ctrl+C
 .\Example.exe --install --file C:\Temp\example.log  # as a service
+.\Example.exe --help
 .\Example.exe --status
 .\Example.exe --uninstall
 

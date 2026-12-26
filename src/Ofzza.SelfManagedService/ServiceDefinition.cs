@@ -38,6 +38,12 @@ public sealed record ServiceDefinition
   /// </summary>
   public bool AllowRunningNextToService { get; init; }
 
+  /// <summary>
+  /// Describes the program's own arguments for <c>--help</c>, which shows this text as it is, or
+  /// <see langword="null"/> to leave them out.
+  /// </summary>
+  public string? ArgumentsHelp { get; init; }
+
   /// <summary>What the names of all instances start with.</summary>
   internal string InstancePrefix => Name + InstanceSeparator;
 

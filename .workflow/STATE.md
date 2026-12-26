@@ -2,7 +2,7 @@
 
 ## Next session: start here
 
-_`P1`_, _`P4`_, _`P2`_ and _`P3`_ (`PLAN.md`) are implemented, and tested in the virtual machine. Next step: build _`P6`_ (help), and after its checkpoint _`P5`_ (several services). Both are approved.
+_`P1`_, _`P4`_, _`P2`_ and _`P3`_ (`PLAN.md`) are implemented, and tested in the virtual machine. _`P6`_ (help) is implemented too. Next step: build _`P5`_ (several services), which is approved.
 
 Next free: D64, S2, P7, O6, L1, R7, H1, K1
 
@@ -31,3 +31,4 @@ Nothing.
 - 2026-12-26: _`P3`_ (accounts) approved, with _`R3`_ and _`R4`_: "Approve and commit".
 - 2026-12-26: _`P3`_ implemented, with _`D49`_ and _`D50`_. All 145 tests passed in the virtual machine, and everything they left could be removed after a restart of Windows. Approved: "Approve and commit".
 - 2026-12-26: _`P6`_ (help) and _`P5`_ (several services) approved, with _`R5`_ and _`R6`_: "Approve and commit".
+- 2026-12-26: _`P6`_ implemented, and tried on Windows. The tests with real services were not run for it, and run again with _`P5`_. Approved: "Approve and commit".
