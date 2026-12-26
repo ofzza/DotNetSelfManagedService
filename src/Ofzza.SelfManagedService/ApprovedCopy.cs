@@ -66,32 +66,55 @@ internal static class ApprovedCopy
     return (rest, environment with { CanAskForApproval = false, Output = new MarkedWriter(writer, OutputMark), Error = new MarkedWriter(writer, ErrorMark) });
   }
 
+  /// <summary>Sends whole lines, each with a mark that says where it belongs.</summary>
   private sealed class MarkedWriter(StreamWriter? writer, char mark) : TextWriter
   {
+    private readonly StringBuilder _line = new();
+
     public override Encoding Encoding => Encoding.UTF8;
+
+    // Everything else that a writer can do ends up here.
+    public override void Write(char value)
+    {
+      if (value == '\n')
+      {
+        Send();
+      }
+      else if (value != '\r')
+      {
+        _line.Append(value);
+      }
+    }
+
+    public override void Flush()
+    {
+      if (_line.Length > 0)
+      {
+        Send();
+      }
+    }
 
     protected override void Dispose(bool disposing)
     {
       if (disposing)
       {
+        Flush();
         writer?.Dispose();
       }
       base.Dispose(disposing);
     }
 
-    public override void WriteLine(string? value)
+    private void Send()
     {
       try
       {
-        foreach (var line in (value ?? "").ReplaceLineEndings("\n").Split('\n'))
-        {
-          writer?.WriteLine(mark + line);
-        }
+        writer?.WriteLine(mark + _line.ToString());
       }
       catch (IOException)
       {
         // The program that started this copy has ended. That is no reason to stop halfway.
       }
+      _line.Clear();
     }
   }
 }

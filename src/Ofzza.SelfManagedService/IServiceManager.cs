@@ -35,14 +35,28 @@ internal interface IServiceManager
   /// <summary>Finds the installed services whose name starts with <paramref name="prefix"/>. Must work without administrator rights.</summary>
   IReadOnlyList<(string Name, ServiceState State)> Find(string prefix);
 
-  /// <summary>What an installed service runs.</summary>
-  (string ProgramPath, IReadOnlyList<string> Arguments) GetProgram(string name);
+  /// <summary>How an installed service is set up.</summary>
+  InstalledService GetInstalled(string name);
+
+  /// <summary>
+  /// The folder where the system keeps the personal files of an account, or <see langword="null"/> when it has none.
+  /// </summary>
+  string? FindProfileFolder(string accountName);
 
   /// <summary>Registers a service that starts with the system, and again after a crash. Does not start it yet.</summary>
-  void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments);
+  /// <param name="definition">The service.</param>
+  /// <param name="programPath">The file to start.</param>
+  /// <param name="arguments">What to start it with.</param>
+  /// <param name="credentials">The account, for a service with a custom one.</param>
+  void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, AccountCredentials? credentials);
 
   /// <summary>Changes what an installed service runs, and whether the system starts it again after a crash.</summary>
-  void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, bool restartAfterCrash);
+  /// <param name="definition">The service.</param>
+  /// <param name="programPath">The file to start.</param>
+  /// <param name="arguments">What to start it with.</param>
+  /// <param name="account">The kind of account to change to, but not a custom one, or <see langword="null"/> to keep the account.</param>
+  /// <param name="restartAfterCrash">Whether the system starts it again after a crash.</param>
+  void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, AccountKind? account, bool restartAfterCrash);
 
   /// <summary>Removes a stopped service.</summary>
   void Delete(string name);
@@ -59,6 +73,8 @@ internal interface IServiceManager
   /// <summary>Deletes a file, or an empty folder, when the system is restarted.</summary>
   void DeleteAtRestart(string path);
 }
+
+internal sealed record InstalledService(string ProgramPath, IReadOnlyList<string> Arguments, AccountKind Account, string AccountName);
 
 internal sealed class ServiceManagerException(string message, bool needsAdministrator = false) : Exception(message)
 {

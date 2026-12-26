@@ -98,7 +98,7 @@ Works when a normal user can install, update and remove the example from any fol
 
 ## _`P3`_: The account of a service
 
-`approved 2026-12-26`
+`implemented 2026-12-26`, approved 2026-12-26
 
 The author of a program chooses which account its service runs as. Serves _`D34`_ (SPEC.md).
 
@@ -111,7 +111,7 @@ Account = ServiceAccount.Custom(getAccount, afterUninstall)
 ### Decisions
 
 - _`D36`_ (live): `Account` is a mandatory part of the service definition, so a program does not build without it. Rejected: full rights as the default, which nobody would notice, and limited rights as the default, which causes errors that are hard to understand.
-- _`D37`_ (live): `FullRights` is Windows' `LocalSystem`. `Limited` is the account that Windows itself manages for each service (`NT SERVICE\<service name>`), which has no password and creates no user. Each instance has its own.
+- _`D37`_ (refined by _`D49`_): `FullRights` is Windows' `LocalSystem`. `Limited` is the account that Windows itself manages for each service (`NT SERVICE\<service name>`), which has no password and creates no user. Each instance has its own.
 - _`D38`_ (live): with `Custom`, `--install` asks the program for the name and password of an account that exists by then. The library only passes them to Windows, and never stores or shows them. Creating users, asking for a password and choosing between accounts are up to the program. Rejected: users created by the library.
 - _`D39`_ (live): both callbacks run in the approved copy, with administrator rights. They get the program arguments, the instance, and a way to write to the terminal, as the approved copy has none of its own. For the same reason they cannot read from the terminal, so a password needs a window.
 - _`D40`_ (live): `getAccount` runs after all checks and before the first change, and can cancel the installation. When anything fails after it, including a first start that Windows refuses because of the account, everything is undone and `afterUninstall` is called, so that a program can remove a user it has just created.
@@ -119,6 +119,9 @@ Account = ServiceAccount.Custom(getAccount, afterUninstall)
 - _`D42`_ (live): `afterUninstall` gets the arguments kept from `--install`, the arguments given with `--uninstall`, and the name of the account as Windows knows it. It runs once the service is gone and before the installed files are. With `Custom`, `--uninstall` therefore accepts program arguments. Otherwise it still refuses them. The README warns to delete only a user that the program has created itself.
 - _`D43`_ (live): an update never calls `getAccount`, and keeps a custom account and its password. When a new version changes between `FullRights` and `Limited`, the update applies that, and going back to the old version restores it. A change to or from `Custom` is refused, with the advice to uninstall first.
 - _`D44`_ (live): the account only matters for the service. By hand, the program runs as whoever starts it.
+- _`D49`_ (live, refines _`D37`_): Windows creates a folder for a limited account in `C:\Windows\ServiceProfiles`, and none in `C:\Users`, and keeps it when the service is removed. `--uninstall` names that folder and leaves it, as the program may have stored data there. Rejected: removing it, which breaks the rule that the library never deletes data, and has to wait until Windows lets go of the folder.
+  - Evidence. Virtual machine, 2026-12-26: more than a minute after the services were removed, and with none of their programs left, Windows still had the profiles of a limited and of a custom account loaded. After a restart it did not.
+- _`D50`_ (live): the test user stays until it is deleted by hand after a restart, as Windows does not let go of its profile before. Its password is random, and nobody knows it.
 
 ### Tests and documentation
 

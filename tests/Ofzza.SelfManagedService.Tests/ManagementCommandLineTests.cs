@@ -138,6 +138,18 @@ public sealed class ManagementCommandLineTests
   public void AMissingOrUnsafeInstanceName_IsRefused(params string[] arguments) =>
     Assert.Contains("--instance needs a name", Parse(["--stop", .. arguments]).Error, StringComparison.Ordinal);
 
+  // A program with an account of its own may want to know what to clean up.
+  [Fact]
+  public void ArgumentsGivenWithUninstall_AreKept_WhenTheProgramUsesThem()
+  {
+    Assert.NotNull(Parse(["--uninstall", "--keep-data"]).Error);
+
+    var line = ManagementCommandLine.Parse(["--uninstall", "--keep-data"], allowInstances: true, allowSlash: true, allowUninstallArguments: true);
+
+    Assert.Equal(ManagementCommand.Uninstall, line.Command);
+    Assert.Equal(["--keep-data"], line.ProgramArguments);
+  }
+
   [Fact]
   public void TwoInstances_AreRefused() =>
     Assert.Contains("only once", Parse(["--stop", "--instance", "a", "--instance", "b"]).Error, StringComparison.Ordinal);

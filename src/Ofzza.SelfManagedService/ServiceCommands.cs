@@ -42,7 +42,7 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
       ManagementCommand.Install => state == ServiceState.NotInstalled
         ? Install(services, programArguments)
         : Update(services, state, programArguments),
-      ManagementCommand.Uninstall => Uninstall(services, state),
+      ManagementCommand.Uninstall => Uninstall(services, state, programArguments),
       ManagementCommand.Status => Status(services, state),
       _ when state == ServiceState.NotInstalled => Fail($"{Name} is not installed. Use --install{_instanceFlag} first."),
       ManagementCommand.Start => Start(services, state),
@@ -89,27 +89,96 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
       return NotOurFolder(files);
     }
     RequireAdministrator(services);
-    if (isInPlace)
+    AccountCredentials? credentials = null;
+    if (main.Account.GetAccount is { } getAccount)
     {
-      services.Create(_definition, program, ForService(arguments));
+      credentials = Call("choose an account", () => getAccount(new(arguments, instance, environment.Output)));
+      if (credentials is null)
+      {
+        return Fail("The installation was cancelled. Nothing was changed.");
+      }
     }
-    else
+
+    var isCreated = false;
+    try
     {
-      var installed = files.Stage(program, environment.ProgramFolder);
-      try
+      var installed = isInPlace ? program : files.Stage(program, environment.ProgramFolder);
+      if (!isInPlace)
       {
         files.Swap();
-        services.Create(_definition, installed, ForService(arguments));
       }
-      catch (Exception e) when (IsExpected(e))
+      services.Create(_definition, installed, ForService(arguments), credentials);
+      isCreated = true;
+      if (credentials is null)
+      {
+        SayInstalled(files);
+      }
+      services.Start(Name);
+    }
+    catch (Exception e) when (IsExpected(e) && (!isCreated || credentials is not null))
+    {
+      return UndoInstall(services, files, isCreated, isInPlace, arguments, credentials, e.Message);
+    }
+    if (credentials is not null)
+    {
+      SayInstalled(files);
+    }
+    return Say($"{Name} is running.");
+  }
+
+  private int SayInstalled(InstalledFiles files) => Say($"Installed {Name} in {files.Folder}. It starts with the system from now on.");
+
+  /// <summary>
+  /// A service that was created but does not start is normally left in place, so that somebody can find out why.
+  /// With a custom account it is removed, as a wrong password can only be corrected by installing again.
+  /// </summary>
+  private int UndoInstall(IServiceManager services, InstalledFiles files, bool isCreated, bool isInPlace, IReadOnlyList<string> arguments, AccountCredentials? credentials, string reason)
+  {
+    Fail($"{Name} could not be installed: {reason}");
+    try
+    {
+      if (isCreated)
+      {
+        if (services.GetState(Name) != ServiceState.Stopped)
+        {
+          services.Stop(Name);
+        }
+        services.Delete(Name);
+      }
+      if (!isInPlace)
       {
         files.PutBack();
-        throw;
       }
     }
-    Say($"Installed {Name} in {files.Folder}. It starts with the system from now on.");
-    services.Start(Name);
-    return Say($"{Name} is running.");
+    catch (Exception e) when (IsExpected(e))
+    {
+      Fail($"Not everything could be undone: {e.Message}");
+    }
+    if (credentials is not null)
+    {
+      AfterUninstall(arguments, [], credentials.Name);
+    }
+    return ExitCodes.Failed;
+  }
+
+  private void AfterUninstall(IReadOnlyList<string> installArguments, IReadOnlyList<string> arguments, string accountName) =>
+    Call("clean up after its service", () =>
+    {
+      main.Account.AfterUninstall?.Invoke(new(installArguments, arguments, instance, accountName, environment.Output));
+      return true;
+    });
+
+  /// <summary>Whatever goes wrong in the program must not leave the library's own work half done.</summary>
+  private static T Call<T>(string purpose, Func<T> callback)
+  {
+    try
+    {
+      return callback();
+    }
+    catch (Exception e)
+    {
+      throw new ServiceManagerException($"The program failed to {purpose}: {e.Message}");
+    }
   }
 
   private int Update(IServiceManager services, ServiceState state, IReadOnlyList<string> arguments)
@@ -120,7 +189,7 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
     }
     RequireAdministrator(services);
     var files = new InstalledFiles(services.InstallRoot, Name, services);
-    var old = services.GetProgram(Name);
+    var old = services.GetInstalled(Name);
     if (files.HasFiles && !files.Contains(old.ProgramPath))
     {
       return NotOurFolder(files);
@@ -132,6 +201,14 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
       Say($"{Name} is already installed.");
       return Start(services, state);
     }
+
+    var kind = _definition.Account.Kind;
+    if (old.Account != kind && (old.Account == AccountKind.Custom || kind == AccountKind.Custom))
+    {
+      return Fail($"{Name} runs as {old.AccountName}, and an update cannot change that to the account of this version. Use --uninstall{_instanceFlag} first, and install it again.");
+    }
+    // Otherwise a service that was made safer in a new version would quietly keep its full rights.
+    AccountKind? newAccount = old.Account == kind ? null : kind;
 
     var updated = isInPlace ? program : files.Stage(program, environment.ProgramFolder);
     try
@@ -145,7 +222,7 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
         files.Swap();
       }
       // Until the new version has proven itself, a restart after a crash would get in the way of the old one.
-      services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, restartAfterCrash: false);
+      services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, newAccount, restartAfterCrash: false);
       services.Start(Name);
       if (!services.StaysRunning(Name))
       {
@@ -154,14 +231,14 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
     }
     catch (Exception e) when (IsExpected(e))
     {
-      return GoBack(services, files, old, state != ServiceState.Stopped, e.Message);
+      return GoBack(services, files, old, newAccount is null ? null : old.Account, state != ServiceState.Stopped, e.Message);
     }
-    services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, restartAfterCrash: true);
+    services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, null, restartAfterCrash: true);
     files.Keep();
     return Say($"Updated {Name} in {files.Folder}. It is running.");
   }
 
-  private int GoBack(IServiceManager services, InstalledFiles files, (string ProgramPath, IReadOnlyList<string> Arguments) old, bool start, string reason)
+  private int GoBack(IServiceManager services, InstalledFiles files, InstalledService old, AccountKind? oldAccount, bool start, string reason)
   {
     Fail($"The update failed: {reason}");
     try
@@ -171,7 +248,7 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
         services.Stop(Name);
       }
       files.PutBack();
-      services.Change(_definition, old.ProgramPath, old.Arguments, restartAfterCrash: true);
+      services.Change(_definition, old.ProgramPath, old.Arguments, oldAccount, restartAfterCrash: true);
       if (start)
       {
         services.Start(Name);
@@ -184,7 +261,7 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
     }
   }
 
-  private int Uninstall(IServiceManager services, ServiceState state)
+  private int Uninstall(IServiceManager services, ServiceState state, IReadOnlyList<string> arguments)
   {
     // Otherwise they are easily forgotten, and keep running.
     var instances = Instances(services);
@@ -197,7 +274,9 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
 
     RequireAdministrator(services);
     var files = new InstalledFiles(services.InstallRoot, Name, services);
-    var ownsFolder = files.Contains(services.GetProgram(Name).ProgramPath);
+    var installed = services.GetInstalled(Name);
+    // Only for the account that belongs to this service alone. Looked up now, as it goes away with the service.
+    var profile = installed.Account == AccountKind.Limited ? services.FindProfileFolder(installed.AccountName) : null;
     if (state != ServiceState.Stopped)
     {
       services.Stop(Name);
@@ -208,10 +287,28 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
     {
       Say(left);
     }
+    if (profile is not null)
+    {
+      Say($"Windows keeps the folder of its account, as the program may have stored something there: {profile}");
+    }
+    var result = ExitCodes.Done;
+    if (installed.Account == AccountKind.Custom)
+    {
+      try
+      {
+        AfterUninstall(instance is null ? installed.Arguments : [.. installed.Arguments.Skip(2)], arguments, installed.AccountName);
+      }
+      catch (ServiceManagerException e)
+      {
+        result = Fail(e.Message);
+      }
+    }
     // Last, as this can include the files of the running program, which can then load nothing new.
-    return ownsFolder && files.Remove(inUse: environment.ProgramPath is { } path && files.Contains(path))
-      ? Say("Some of its files are still in use. They are removed when the system is restarted.")
-      : ExitCodes.Done;
+    if (files.Contains(installed.ProgramPath) && files.Remove(inUse: environment.ProgramPath is { } path && files.Contains(path)))
+    {
+      Say("Some of its files are still in use. They are removed when the system is restarted.");
+    }
+    return result;
   }
 
   private int Start(IServiceManager services, ServiceState state)

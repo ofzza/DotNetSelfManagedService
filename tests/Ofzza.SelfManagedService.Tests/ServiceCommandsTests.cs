@@ -6,11 +6,11 @@ public sealed class ServiceCommandsTests
   private readonly StringWriter _error = new();
 
   private int Execute(ManagementCommand command, IServiceManager? services, string? programPath = "example.exe", bool canAsk = true) =>
-    new ServiceCommands(new() { Name = "example" }, null, new() { Services = services, ProgramPath = programPath, CanAskForApproval = canAsk, Output = _output, Error = _error })
+    new ServiceCommands(new() { Name = "example", Account = ServiceAccount.FullRights }, null, new() { Services = services, ProgramPath = programPath, CanAskForApproval = canAsk, Output = _output, Error = _error })
       .Execute(command, [], [ManagementCommandLine.FlagOf(command), "--all"]);
 
   private int ExecuteWithInstances(ManagementCommand command, string? instance, IServiceManager services, params string[] arguments) =>
-    new ServiceCommands(new() { Name = "example", DisplayName = "Example service", AllowInstances = true }, instance, new() { Services = services, ProgramPath = InstalledProgram(services, instance), Output = _output, Error = _error })
+    new ServiceCommands(new() { Name = "example", DisplayName = "Example service", AllowInstances = true, Account = ServiceAccount.FullRights }, instance, new() { Services = services, ProgramPath = InstalledProgram(services, instance), Output = _output, Error = _error })
       .Execute(command, arguments, []);
 
   /// <summary>Started from where it is installed, so that these tests need no files. InstallationTests has the rest.</summary>

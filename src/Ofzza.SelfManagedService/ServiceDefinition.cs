@@ -20,6 +20,12 @@ public sealed record ServiceDefinition
   public string? Description { get; init; }
 
   /// <summary>
+  /// The account the service runs as. There is no default, so that nobody gives a service full rights without
+  /// noticing.
+  /// </summary>
+  public required ServiceAccount Account { get; init; }
+
+  /// <summary>
   /// Whether the program can be installed several times, with <c>--instance &lt;name&gt;</c>. The program has to
   /// keep the ports, data and logs of its instances apart. While this is off, <c>--instance</c> belongs to the
   /// program, like any other argument.
@@ -38,6 +44,7 @@ public sealed record ServiceDefinition
   /// <summary>Checked up front, as the system only reports a bad name with a general error.</summary>
   internal void Validate()
   {
+    ArgumentNullException.ThrowIfNull(Account);
     var maxLength = AllowInstances ? MaxNameLength - MaxInstanceLength - 1 : MaxNameLength;
     if (string.IsNullOrWhiteSpace(Name) || Name.Length > maxLength || Name.AsSpan().ContainsAny('/', '\\', InstanceSeparator))
     {

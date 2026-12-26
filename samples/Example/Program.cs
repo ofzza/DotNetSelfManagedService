@@ -7,6 +7,7 @@ return await ServiceProgram.RunAsync(args, new()
   Name = "SelfManagedServiceExample",
   DisplayName = "Self-managed service example",
   Description = "Writes the time to a file every few seconds.",
+  Account = ServiceAccount.Limited,
   AllowInstances = true,
 }, (builder, instance) =>
 {

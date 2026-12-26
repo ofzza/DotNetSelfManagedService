@@ -69,8 +69,15 @@ internal sealed class WindowsServiceManager : IServiceManager
     }
   }
 
-  public void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments)
+  public string? FindProfileFolder(string accountName) => WindowsAccounts.FindProfileFolder(accountName);
+
+  public void Create(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, AccountCredentials? credentials)
   {
+    var account = credentials is null ? WindowsAccounts.NameOf(definition.Account.Kind, definition.Name) : WindowsAccounts.Complete(credentials.Name);
+    if (credentials is not null)
+    {
+      WindowsAccounts.AllowToRunServices(account);
+    }
     using var manager = OpenManager(ManagerAccess.Connect | ManagerAccess.CreateService);
     using var service = CreateServiceW(
       manager,
@@ -84,8 +91,8 @@ internal sealed class WindowsServiceManager : IServiceManager
       null,
       0,
       null,
-      null, // no account: the service runs as LocalSystem
-      null);
+      account,
+      string.IsNullOrEmpty(credentials?.Password) ? null : credentials.Password);
     if (service.IsInvalid)
     {
       throw Failure($"Windows could not create {definition.Name}");
@@ -93,7 +100,7 @@ internal sealed class WindowsServiceManager : IServiceManager
     Configure(service, definition, restartAfterCrash: true);
   }
 
-  public (string ProgramPath, IReadOnlyList<string> Arguments) GetProgram(string name)
+  public InstalledService GetInstalled(string name)
   {
     using var service = Open(name, ServiceAccess.QueryConfig);
     _ = QueryServiceConfigW(service, 0, 0, out var size);
@@ -104,8 +111,10 @@ internal sealed class WindowsServiceManager : IServiceManager
       {
         throw Failure($"Windows did not say what {name} runs");
       }
-      var parts = WindowsCommandLine.Split(Marshal.PtrToStringUni(Marshal.PtrToStructure<ServiceConfig>(buffer).CommandLine)!);
-      return (parts[0], parts[1..]);
+      var config = Marshal.PtrToStructure<ServiceConfig>(buffer);
+      var parts = WindowsCommandLine.Split(Marshal.PtrToStringUni(config.CommandLine)!);
+      var account = Marshal.PtrToStringUni(config.Account) ?? "";
+      return new(parts[0], parts[1..], WindowsAccounts.KindOf(account), account);
     }
     finally
     {
@@ -113,11 +122,13 @@ internal sealed class WindowsServiceManager : IServiceManager
     }
   }
 
-  public void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, bool restartAfterCrash)
+  public void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, AccountKind? account, bool restartAfterCrash)
   {
+    var accountName = account is { } kind ? WindowsAccounts.NameOf(kind, definition.Name) : null;
     // Windows wants the right to start a service from whoever tells it to do so after a crash.
     using var service = Open(definition.Name, ServiceAccess.ChangeConfig | ServiceAccess.Start);
-    if (!ChangeServiceConfigW(service, NoChange, NoChange, NoChange, WindowsCommandLine.Join(programPath, arguments), null, 0, null, null, null, definition.DisplayName ?? definition.Name))
+    // No password at all, as Windows refuses even an empty one for the accounts that it manages itself.
+    if (!ChangeServiceConfigW(service, NoChange, NoChange, NoChange, WindowsCommandLine.Join(programPath, arguments), null, 0, null, accountName, null, definition.DisplayName ?? definition.Name))
     {
       throw Failure($"Windows could not change {definition.Name}");
     }

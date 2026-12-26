@@ -45,7 +45,7 @@ See [WORKFLOW.custom.md](./WORKFLOW.custom.md).
 ```
 DotNetSelfManagedService.slnx       Solution (slnx format): /src/, /tests/, /samples/ solution folders
 src/                       Library and application projects, one directory per project
-tests/                     Test projects, one per tested project (<Project>.Tests)
+tests/                     Test projects, one per tested project (<Project>.Tests), and programs they install
 samples/                   Sample projects demonstrating usage
 scripts/pack.sh            Packs every packable project into artifacts/packages
 global.json                Selects the test runner that xUnit v3 needs
@@ -75,7 +75,7 @@ Each new project gets its own directory under `src/`, `tests/` or `samples/`, na
 
 xUnit v3 (`xunit.v3`, `xunit.runner.visualstudio` and `Microsoft.NET.Test.Sdk`), with `using Xunit` as a global `<Using>` in each test project.
 
-- `RealServiceTests` installs a real Windows service. Never set `SELF_MANAGED_SERVICE_TESTS` on a developer's PC: only in a virtual machine or in CI.
+- `RealServiceTests` and `RealAccountTests` install real Windows services, and the second also creates a local user. Never set `SELF_MANAGED_SERVICE_TESTS` on a developer's PC: only in a virtual machine or in CI.
 - Each tested project gets its own test project, `tests/<Project>.Tests`, referencing it with a `ProjectReference`.
 - Test methods are named as a sentence split by underscores: `Subject_Behaviour` / `Subject_Behaviour_AndMore`, e.g. `AnEmptyInput_ProducesNothing`.
 - Tests carry comments explaining _why_ they exist when the name does not: a regression, an edge case, or a test guarding a gotcha (link it: `See AGENTS.md › <gotcha title>`).
@@ -101,6 +101,9 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 - **`$` separates a service from its instance** (`example$test`). Instances are found by the start of their name, so nothing else may use `$` in a service name.
 - **The host hides a failed worker.** It logs the error and stops as if nothing was wrong, so `ServiceProgram` looks for failed workers itself to set the exit code. It also gives that code to Windows, which otherwise does not start the service again.
 - **Never make the service wait for something that any user can create**, such as a named lock or a file. Any user could then keep it from starting. That is why a program run by hand looks for the service, and not the other way round.
+- **Windows keeps the profile of a service's account in use until it is restarted**, also when the service is gone. Never delete a user before that: its folder then stays behind, in use, and Windows no longer knows about it.
+- **The approved copy has no terminal.** Its `Console` leads nowhere, so everything goes through `ProgramEnvironment.Output` and `Error`, also from the callbacks of a program.
+- **Never put a password into a text, an exception or a record.** `AccountCredentials` is a class for that reason, as a record prints all its values.
 - **After `InstalledFiles.Remove`, the running program may have lost its own files**, so it can load no new assembly. Keep it the last step, and only write text after it.
 - **Packing:**
   - Use `None Update`, not `None Include`, to pack a file the SDK's default glob already matches. Including it a second time fails with `NETSDK1022`.

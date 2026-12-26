@@ -28,7 +28,8 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
   /// <param name="args">The arguments of the program.</param>
   /// <param name="allowInstances">Without it, <c>--instance</c> belongs to the program.</param>
   /// <param name="allowSlash">Whether <c>/install</c> is a flag. On Linux it is a normal path.</param>
-  public static ManagementCommandLine Parse(IReadOnlyList<string> args, bool allowInstances, bool allowSlash)
+  /// <param name="allowUninstallArguments">Whether the program does something with arguments given with <c>--uninstall</c>.</param>
+  public static ManagementCommandLine Parse(IReadOnlyList<string> args, bool allowInstances, bool allowSlash, bool allowUninstallArguments = false)
   {
     var commands = new List<(ManagementCommand Command, string Text)>();
     var instances = new List<string>();
@@ -75,7 +76,8 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
     }
     var (chosen, text) = commands[0];
     // Anywhere else, the arguments would be silently ignored, and somebody would expect them to work.
-    return chosen != ManagementCommand.Install && rest.Count > 0
+    var takesArguments = chosen == ManagementCommand.Install || (chosen == ManagementCommand.Uninstall && allowUninstallArguments);
+    return !takesArguments && rest.Count > 0
       ? Refuse($"{text} takes no other arguments, but got: {string.Join(" ", rest)}")
       : new(chosen, instance, rest, null);
   }

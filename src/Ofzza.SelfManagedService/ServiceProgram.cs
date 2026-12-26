@@ -30,11 +30,20 @@ public static class ServiceProgram
   /// instance in lower case, or <see langword="null"/> for the main service, to keep their ports and data apart.
   /// </summary>
   /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
-  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
+  public static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(args);
     var (arguments, environment) = ApprovedCopy.Connect(args, ProgramEnvironment.Current());
-    return RunAsync(arguments, definition, configure, environment, cancellationToken);
+    try
+    {
+      return await RunAsync(arguments, definition, configure, environment, cancellationToken);
+    }
+    finally
+    {
+      // A program may have written an unfinished line from one of its callbacks.
+      environment.Output.Flush();
+      environment.Error.Flush();
+    }
   }
 
   internal static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
@@ -44,7 +53,7 @@ public static class ServiceProgram
     ArgumentNullException.ThrowIfNull(configure);
     definition.Validate();
 
-    var line = ManagementCommandLine.Parse(args, definition.AllowInstances, environment.AllowSlash);
+    var line = ManagementCommandLine.Parse(args, definition.AllowInstances, environment.AllowSlash, definition.Account.AfterUninstall is not null);
     if (line.Error is { } error)
     {
       environment.Error.WriteLine(error);

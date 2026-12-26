@@ -16,8 +16,9 @@ public sealed class WindowsServiceManagerTests
     var services = new WindowsServiceManager();
 
     Assert.Contains(services.Find("eventl"), s => s is { Name: "EventLog", State: ServiceState.Running });
+    Assert.Equal(AccountKind.FullRights, services.GetInstalled("SamSs").Account);
     Assert.Equal(ServiceState.Running, services.GetState("EventLog"));
-    Assert.EndsWith("svchost.exe", services.GetProgram("EventLog").ProgramPath, StringComparison.OrdinalIgnoreCase);
+    Assert.EndsWith("svchost.exe", services.GetInstalled("EventLog").ProgramPath, StringComparison.OrdinalIgnoreCase);
     Assert.Empty(services.Find("no such service "));
     Assert.True(services.Find("").Count > 50);
   }

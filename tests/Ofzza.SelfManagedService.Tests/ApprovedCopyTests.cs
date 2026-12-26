@@ -18,6 +18,10 @@ public sealed class ApprovedCopyTests
       (seen, couldAskAgain) = (arguments, environment.CanAskForApproval);
       environment.Output.WriteLine("It has stopped. č ž đ");
       environment.Error.WriteLine("Two\nlines");
+      // The program can write in any way it likes from its callbacks.
+      environment.Error.Write("in ");
+      environment.Error.Write("{0} parts", 2);
+      environment.Error.Flush();
       // Ending the program closes the connection.
       environment.Output.Dispose();
       return 7;
@@ -27,7 +31,7 @@ public sealed class ApprovedCopyTests
     Assert.Equal(["--stop", "--instance", "test"], seen);
     Assert.False(couldAskAgain);
     Assert.Equal("It has stopped. č ž đ\n", _output.ToString().ReplaceLineEndings("\n"));
-    Assert.Equal("Two\nlines\n", _error.ToString().ReplaceLineEndings("\n"));
+    Assert.Equal("Two\nlines\nin 2 parts\n", _error.ToString().ReplaceLineEndings("\n"));
   }
 
   [Fact]

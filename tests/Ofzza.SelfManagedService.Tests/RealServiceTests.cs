@@ -7,14 +7,20 @@ namespace Ofzza.SelfManagedService.Tests;
 /// variable <c>SELF_MANAGED_SERVICE_TESTS</c> is 1, so that running the tests never changes a developer's PC by
 /// accident. Needs administrator rights.
 /// </summary>
+[Collection(Collection)]
 public sealed class RealServiceTests : IDisposable
 {
-  private const string NotEnabled = "Installs a real Windows service. Set SELF_MANAGED_SERVICE_TESTS=1 to run it, as administrator.";
+  /// <summary>Keeps all tests that install real services from running at the same time.</summary>
+  internal const string Collection = "Real services";
+
+  internal const string NotEnabled = "Installs a real Windows service. Set SELF_MANAGED_SERVICE_TESTS=1 to run it, as administrator.";
   private const string Name = "SelfManagedServiceExample";
   private static readonly string Program = Path.Combine(AppContext.BaseDirectory, "Example.exe");
 
   // The space checks that the command line survives being stored by Windows.
-  private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("self managed service ");
+  // It is not in the temporary folder of the user, as the limited account of the service cannot write there.
+  private readonly DirectoryInfo _folder = Directory.CreateDirectory(
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), $"self managed service {Guid.NewGuid():N}"));
 
   public static bool Enabled => OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("SELF_MANAGED_SERVICE_TESTS") == "1";
 
@@ -128,7 +134,7 @@ public sealed class RealServiceTests : IDisposable
     var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name, "Example.exe");
     Run(0, "is running", "--install", "--file", Path.Combine(_folder.FullName, "example.log"));
 
-    var (exitCode, text) = StartProgram(installed, "--uninstall");
+    var (exitCode, text) = StartProgram(installed, ["--uninstall"], []);
     Assert.True(exitCode == 0 && text.Contains("when the system is restarted", StringComparison.Ordinal), $"--uninstall gave {exitCode}: {text}");
     Run(0, "is not installed", "--status");
     Assert.False(File.Exists(installed));
@@ -153,11 +159,16 @@ public sealed class RealServiceTests : IDisposable
     Assert.True(actual == exitCode && text.Contains(message, StringComparison.Ordinal), $"{string.Join(" ", arguments)} gave {actual}, not {exitCode} with '{message}': {text}");
   }
 
-  private static (int ExitCode, string Text) Start(params string[] arguments) => StartProgram(Program, arguments);
+  private static (int ExitCode, string Text) Start(params string[] arguments) => StartProgram(Program, arguments, []);
 
-  private static (int ExitCode, string Text) StartProgram(string program, params string[] arguments)
+  internal static (int ExitCode, string Text) StartProgram(string program, string[] arguments, Dictionary<string, string> variables)
   {
-    using var process = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+    var start = new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var (name, value) in variables)
+    {
+      start.Environment[name] = value;
+    }
+    using var process = Process.Start(start)!;
     var error = process.StandardError.ReadToEndAsync();
     var output = process.StandardOutput.ReadToEnd();
     process.WaitForExit();

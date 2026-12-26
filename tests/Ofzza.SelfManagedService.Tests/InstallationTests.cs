@@ -30,7 +30,7 @@ public sealed class InstallationTests : IDisposable
   private FakeServiceManager Services(Func<IReadOnlyList<string>, bool>? works = null) => new() { InstallRoot = _root, Works = works ?? (_ => true) };
 
   private int Execute(ManagementCommand command, FakeServiceManager services, string[]? arguments = null, bool singleFile = false, string? from = null, string? instance = null) =>
-    new ServiceCommands(new() { Name = "example", AllowInstances = true }, instance, new()
+    new ServiceCommands(new() { Name = "example", AllowInstances = true, Account = ServiceAccount.FullRights }, instance, new()
     {
       Services = services,
       ProgramPath = Path.Combine(from ?? _source, "example.exe"),
@@ -54,7 +54,7 @@ public sealed class InstallationTests : IDisposable
     File.SetAttributes(Path.Combine(_source, "parts", "part.txt"), FileAttributes.Normal);
 
     Assert.Equal("11", Version(_installed));
-    Assert.Equal(Path.Combine(_installed, "example.exe"), services.Program.ProgramPath);
+    Assert.Equal(Path.Combine(_installed, "example.exe"), services.Installed.ProgramPath);
     Assert.Equal(["example"], Folders);
     Assert.False(File.GetAttributes(Path.Combine(_installed, "parts", "part.txt")).HasFlag(FileAttributes.ReadOnly));
   }
@@ -123,7 +123,7 @@ public sealed class InstallationTests : IDisposable
     Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services));
     Assert.Equal("22", Version(_installed));
     Assert.False(File.Exists(Path.Combine(_installed, "gone in version 2.txt")));
-    Assert.Equal(["--port", "80"], services.Program.Arguments);
+    Assert.Equal(["--port", "80"], services.Installed.Arguments);
     Assert.Equal(["example"], Folders);
     Assert.Equal(ServiceState.Running, services.State);
     Assert.True(services.RestartsAfterCrash);
@@ -137,7 +137,7 @@ public sealed class InstallationTests : IDisposable
 
     Execute(ManagementCommand.Install, services, ["--port", "81"], instance: "test");
 
-    Assert.Equal(["--instance", "test", "--port", "81"], services.Program.Arguments);
+    Assert.Equal(["--instance", "test", "--port", "81"], services.Installed.Arguments);
   }
 
   [Theory]
@@ -152,7 +152,7 @@ public sealed class InstallationTests : IDisposable
 
     Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Install, services, ["--broken"]));
     Assert.Equal("11", Version(_installed));
-    Assert.Equal(["--port", "80"], services.Program.Arguments);
+    Assert.Equal(["--port", "80"], services.Installed.Arguments);
     Assert.Equal(before, services.State);
     Assert.True(services.RestartsAfterCrash);
     Assert.Equal(["example"], Folders);
@@ -180,11 +180,11 @@ public sealed class InstallationTests : IDisposable
   {
     var services = Services();
     services.State = ServiceState.Running;
-    services.Program = (Path.Combine(_source, "example.exe"), ["--port", "80"]);
+    services.Installed = services.Installed with { ProgramPath = Path.Combine(_source, "example.exe"), Arguments = ["--port", "80"] };
 
     Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services));
-    Assert.Equal(Path.Combine(_installed, "example.exe"), services.Program.ProgramPath);
-    Assert.Equal(["--port", "80"], services.Program.Arguments);
+    Assert.Equal(Path.Combine(_installed, "example.exe"), services.Installed.ProgramPath);
+    Assert.Equal(["--port", "80"], services.Installed.Arguments);
   }
 
   [Fact]
@@ -194,7 +194,7 @@ public sealed class InstallationTests : IDisposable
     Execute(ManagementCommand.Install, services);
 
     Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services, ["--port", "81"], from: _installed));
-    Assert.Equal(["--port", "81"], services.Program.Arguments);
+    Assert.Equal(["--port", "81"], services.Installed.Arguments);
     Assert.Equal("11", Version(_installed));
 
     services.Calls.Clear();

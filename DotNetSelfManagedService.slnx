@@ -3,6 +3,7 @@
     <Project Path="src/Ofzza.SelfManagedService/Ofzza.SelfManagedService.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/AccountTestProgram/AccountTestProgram.csproj" />
     <Project Path="tests/Ofzza.SelfManagedService.Tests/Ofzza.SelfManagedService.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">

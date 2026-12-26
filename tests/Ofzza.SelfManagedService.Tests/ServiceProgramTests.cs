@@ -7,7 +7,7 @@ namespace Ofzza.SelfManagedService.Tests;
 
 public sealed class ServiceProgramTests
 {
-  private static readonly ServiceDefinition Definition = new() { Name = "example" };
+  private static readonly ServiceDefinition Definition = new() { Name = "example", Account = ServiceAccount.Limited };
 
   private readonly StringWriter _output = new();
   private readonly StringWriter _error = new();
@@ -90,7 +90,7 @@ public sealed class ServiceProgramTests
   [InlineData("a\\b")]
   [InlineData("a$b")]
   public async Task AServiceNameTheSystemWouldRefuse_IsRefusedUpFront(string name) =>
-    await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name }, (HostApplicationBuilder _) => { }, TestContext.Current.CancellationToken));
+    await Assert.ThrowsAsync<ArgumentException>(() => ServiceProgram.RunAsync([], new() { Name = name, Account = ServiceAccount.Limited }, (HostApplicationBuilder _) => { }, TestContext.Current.CancellationToken));
 
   [Theory]
   [InlineData(ServiceState.Running)]

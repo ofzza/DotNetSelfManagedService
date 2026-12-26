@@ -13,6 +13,7 @@ return await ServiceProgram.RunAsync(args, new()
   Name = "example",
   DisplayName = "Example service",
   Description = "Shows how a self-managed service works.",
+  Account = ServiceAccount.Limited,
 }, builder => builder.Services.AddHostedService<Worker>());
 ```
 
@@ -36,9 +37,41 @@ return await ServiceProgram.RunAsync(args, new()
 - **`--uninstall` removes the service and its copy** of the program, but no data. When it is started from the installed folder, a few files are still in use, and Windows removes them at the next restart.
 - **Windows starts the service again after a crash**, or when its work ends with an error: after 5 seconds, then 30 seconds, then every 5 minutes. A day without a crash starts the count over.
 - **The service wins over running by hand.** While it runs, running the program by hand is refused, and a program that already runs by hand ends within a few seconds after the service starts. Set `AllowRunningNextToService` for a program that can do both at once. Instances do not get in each other's way.
-- **The service runs as `LocalSystem`**, the account with the most rights on the PC.
+- **The account of the service** is up to the program, see [Choosing an account](#choosing-an-account).
 - **The exit code** is 0 when it worked, 1 when it failed (also when the work ended with an error), and 2 when the flags make no sense together. Asking for something that is already so, such as stopping a stopped service, counts as worked.
 - **On other systems**, running by hand works, and the management flags say that the system is not supported yet.
+
+## Choosing an account
+
+Every program has to say which account its service runs as. There is no default, so that full rights are always a visible choice. By hand, the program runs as whoever starts it.
+
+| `Account`                    | What it is                                                                       | Use it for                                           |
+| ---------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `ServiceAccount.Limited`     | An account that Windows manages for this service. No password, and no extra user | Most services                                        |
+| `ServiceAccount.FullRights`  | `LocalSystem`, which can do everything on the PC                                 | Services that manage the PC itself                   |
+| `ServiceAccount.Custom(...)` | An existing account that the program provides                                    | Services that need a real user, or a network account |
+
+**A limited service** can read most files, but only change those it was given access to. In Windows' security settings, its account is called `NT SERVICE\example`, or `NT SERVICE\example$test` for an instance. If a service works by hand but not when installed, missing access is the first thing to check. Windows creates a folder for the account in `C:\Windows\ServiceProfiles`, and keeps it when the service is removed. As the program may have stored something there, `--uninstall` only names it. Installing the service again uses the same folder.
+
+**A custom account** comes from the program itself, as the library never creates, changes or deletes users:
+
+```csharp
+Account = ServiceAccount.Custom(
+  getAccount: install =>
+  {
+    install.Output.WriteLine("Choosing the account...");
+    return new AccountCredentials("someone", AskForPassword());
+  },
+  afterUninstall: uninstall => uninstall.Output.WriteLine($"{uninstall.AccountName} is no longer used.")),
+```
+
+- **`getAccount`** is only called when the service is installed for the first time, not for an update. It gets the arguments given with `--install`, and returns an account that exists by then, or `null` to cancel. If installing fails afterwards, for example because the password is wrong, everything is undone and `afterUninstall` is called.
+- **`afterUninstall`** gets the arguments the service was started with, the ones given with `--uninstall`, and the name of the account. Delete an account here only if your program has created it, or you may delete somebody's own account.
+- **Both have administrator rights, but no terminal.** Write to their `Output`, and ask for a password in a window. Never take a password as an argument, as arguments are kept and can be read by every user of the PC.
+- **The account may log on as a service** from then on, as Windows demands. The library does not take that right away again, as another service may need it.
+- **When the password of the account changes**, the service no longer starts. Uninstall it and install it again.
+
+**An update** applies a change between `Limited` and `FullRights`. To change to or from a custom account, uninstall the old version first.
 
 ## Several instances
 
@@ -52,6 +85,7 @@ return await ServiceProgram.RunAsync(args, new()
 {
   Name = "example",
   DisplayName = "Example service",
+  Account = ServiceAccount.Limited,
   AllowInstances = true,
 }, (builder, instance) =>
 {
@@ -83,6 +117,8 @@ return await ServiceProgram.RunAsync(args, new()
 | `ManagementCommandLine.cs` | Splits the command line into a management flag and the program's own arguments |
 | `ServiceCommands.cs`       | Decides what each management flag does, whatever the system                    |
 | `ProgramEnvironment.cs`    | What the library needs from outside, so that tests can replace it              |
+| `ServiceAccount.cs`        | The public choice of an account                                                |
+| `WindowsAccounts.cs`       | How Windows names the accounts, and the right they need                        |
 | `InstalledFiles.cs`        | The copy in `Program Files`: installing, updating, going back and removing     |
 | `ApprovedCopy.cs`          | Passes on what the copy with administrator rights says                         |
 | `IServiceManager.cs`       | The services of one system. Everything specific to a system is behind it       |

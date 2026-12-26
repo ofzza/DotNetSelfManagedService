@@ -36,6 +36,7 @@ return await ServiceProgram.RunAsync(args, new()
   Name = "example",
   DisplayName = "Example service",
   Description = "Shows how a self-managed service works.",
+  Account = ServiceAccount.Limited,
 }, builder => builder.Services.AddHostedService<Worker>());
 ```
 
@@ -47,6 +48,8 @@ The program then runs by hand, or manages itself as a service:
 .\example.exe --status     # also: --start, --stop, --restart
 .\example.exe --uninstall
 ```
+
+The author of a program always chooses [which account](./src/Ofzza.SelfManagedService/README.md#choosing-an-account) its service runs as: one with few rights, one with full rights, or one of their own.
 
 The same program can also be installed several times, as [separate instances](./src/Ofzza.SelfManagedService/README.md#several-instances) with their own names.
 
