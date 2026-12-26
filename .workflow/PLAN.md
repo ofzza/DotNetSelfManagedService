@@ -1,6 +1,10 @@
 # Plan
 
-`approved 2026-12-26`: the three segments, and _`P1`_. Each segment is planned, built and tested before the next. They are steps 3.1 to 3.3 of the plan of the WindowsFamilyLink repository.
+`approved 2026-12-26`, revised (_`R2`_) and approved again 2026-12-26: the four segments, _`P1`_ and _`P4`_. Each segment is planned, built and tested before the next.
+
+_`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
+
+They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_) and 3.3 (_`P3`_) of the plan of the WindowsFamilyLink repository.
 
 ## _`P1`_: One self-managed service
 
@@ -8,29 +12,89 @@
 
 Fulfils _`S1`_ for a single service.
 
-- _`D6`_ (live): without a management flag, the work runs, and Ctrl+C ends it. Two different management flags at once are refused.
-- _`D7`_ (live): `--install` makes the service start with the system, and starts it right away. `--uninstall` stops it first.
+- _`D6`_ (refined by _`D23`_): without a management flag, the work runs, and Ctrl+C ends it. Two different management flags at once are refused.
+- _`D7`_ (refined by _`D14`_, changed by _`D17`_): `--install` makes the service start with the system, and starts it right away. `--uninstall` stops it first.
 - _`D8`_ (live): services are created and removed by calling Windows directly. Rejected: `sc.exe`, as its errors are text in the PC's language, and a service user's password would show on its command line.
-- _`D9`_ (live): the program's own arguments given with `--install` are kept, and passed to the service each time it starts. The README warns against putting secrets there. Rejected: refusing them.
-- _`D10`_ (live): without administrator rights, changing anything fails with a clear message.
+- _`D9`_ (refined by _`D17`_): the program's own arguments given with `--install` are kept, and passed to the service each time it starts. The README warns against putting secrets there. Rejected: refusing them.
+- _`D10`_ (changed by _`D13`_): without administrator rights, changing anything fails with a clear message.
 - _`D11`_ (live): the exit code is 0 when it worked, and not 0 when it failed.
 - _`D12`_ (live): the test that installs a real service is skipped unless it is switched on. It runs in a virtual machine and in CI.
 
 Works when the example program can be installed, restarted with Windows, stopped, started and removed in the virtual machine, using only its own flags.
 
+## _`P4`_: Several instances of one service
+
+`approved 2026-12-26`. Built before _`P2`_, as the folders, updates and running by hand in _`P2`_ depend on the instance.
+
+One program can be installed several times under different names, for example a web server on port 80, and a test copy of it on port 5080. Serves _`D31`_ (SPEC.md).
+
+### Decisions
+
+- _`D24`_ (live): the author switches instances on in the service definition (`AllowInstances`), as the program has to keep their ports, data and logs apart. While it is off, `--instance` belongs to the program, like any other argument.
+- _`D25`_ (live): `--instance <name>` or `--instance=<name>` chooses the instance, together with any management flag, or when running by hand. It can be written in the same styles as a management flag (_`D23`_, which is built in this step too). A name has 1 to 32 letters, digits, `-` or `_`, and capitals make no difference. A missing name, or two names, are refused. Rejected: `--name`, which many programs use themselves.
+- _`D26`_ (live): the instance `test` of the service `example` is known to Windows as `example$test`, and shown to people as `Example service (test)`. So a service name cannot contain `$` itself.
+- _`D27`_ (live): the instance is passed to the service at each start. The program gets it when it sets up its work, as a second parameter next to the builder, so that it can choose its port or folder. Programs without instances keep using the builder alone.
+- _`D28`_ (live): without `--instance`, a flag only affects the main service, which does not have to be installed for an instance to be. The exception is `--status`, which lists the main service and all installed instances. `--uninstall` of the main service names the instances that are left.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with the stand-in for Windows.
+- The test with a real service also installs an instance next to the main service, checks that both run with their own arguments, and removes one without touching the other.
+- Updated: both READMEs, the example (which allows instances), the Glossary (Instance, Main service) and `AGENTS.md`.
+
+Works when the main service and an instance of the example run side by side in the virtual machine, and each can be stopped, started and removed without affecting the other.
+
 ## _`P2`_: Easy and safe to install
 
 `draft`
 
-Asks for administrator approval, copies itself to `Program Files`, updates an installed version, and never runs twice.
+Asks for administrator approval, copies itself to `Program Files`, updates an installed version, starts again after a crash, and never runs next to the service. Serves _`S1`_.
+
+### Decisions
+
+- _`D13`_ (live, changes _`D10`_): without administrator rights, a flag that changes something shows Windows' approval prompt, and its result appears in the same terminal, with the same exit code. When the prompt is declined, or Windows cannot show one, it fails with a clear message. `--status` never asks. Rejected: showing the result in a second window, which stays the fallback if the spike fails.
+- _`D14`_ (refined by _`D29`_, refines _`D7`_): `--install` copies the program to `Program Files\<service name>`, and the service runs from there. The original can be deleted afterwards.
+- _`D15`_ (live): the whole folder of the program is copied, or only the program file when it was built as a single file. Rejected: supporting single files only, as the service of WindowsFamilyLink needs a folder.
+- _`D16`_ (live): when the service is not installed, but its folder in `Program Files` already exists and is not empty, `--install` refuses and names the folder, instead of overwriting files that may not be its own.
+- _`D17`_ (live, changes _`D7`_, refines _`D9`_): `--install` over an installed version updates it: it stops the service, replaces the files and starts it. The old arguments are kept, unless new ones are given, which replace all of them. When the new version does not start, or stops again within 5 seconds, the old version is put back and started, and the update counts as failed. Rejected: no way back, and uninstalling first.
+- _`D18`_ (live): an update replaces everything in the installed folder. The README tells programs to keep settings and data elsewhere, such as in `ProgramData`. The library itself neither creates nor deletes data.
+- _`D19`_ (live): `--uninstall` also removes the installed folder. A program cannot delete its own files while it runs, so when it is started from the installed folder, Windows removes what is left at the next restart. Installing again before that restart works.
+- _`D20`_ (changed by _`D30`_): the service wins over running by hand. Running by hand is refused while the service runs, and ends by itself within a few seconds when the service starts. For those few seconds both can run. Two copies run by hand are not prevented. Rejected: a system-wide lock, which any user could take to keep the service from starting.
+- _`D21`_ (replaced by _`D23`_): an argument that is a management flag except for its dashes, slashes or capitals, such as `//install` or `-Install`, is refused, and the right flag is shown. Misspellings, such as `--instal`, still belong to the program. After `--install`, the program's own arguments are not checked.
+- _`D22`_ (live): Windows starts the service again after a crash: after 5 seconds, then 30 seconds, then every 5 minutes. A day without a crash starts the count over. Work that ends with an error counts as a crash. `--stop` does not.
+- _`D23`_ (live, replaces _`D21`_, refines _`D6`_): a management flag is its name in any capitals, with `--`, `-` or `/` in front: `--install`, `-Install` and `/INSTALL` mean the same. `/` counts only on Windows, as `/install` is a normal path on Linux. Other prefixes, such as `//install`, are refused, and the right flag is shown. Misspellings, such as `--instal`, still belong to the program. The documentation uses `--install`, and names the other styles once.
+- _`D29`_ (live, refines _`D14`_): each instance has its own copy, in `Program Files\<service name>$<instance>`, so that updating or removing one never affects another.
+- _`D30`_ (live, changes _`D20`_): the author can allow running by hand next to the service (`AllowRunningNextToService`), for example for a second web server on another port. By default it is refused. Only the service of the same instance counts, so `--instance debug` by hand is not refused because the main service runs.
+
+### Spike
+
+Settles two premises before the rest is built, in the virtual machine:
+
+1. Can the approved copy of a program write to the normal terminal it was started from, and return its exit code (_`D13`_)?
+2. Does Windows start a service again when its work ends with an error, without the whole program crashing (_`D22`_)?
+
+If 1 fails, the result is shown in a second window. If 2 fails, the program ends itself abruptly after logging the error, which Windows always sees as a crash.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with the stand-in for Windows, and with real files in a temporary folder.
+- The test with a real service also covers copying, updating, going back to the old version, and removing.
+- By hand, in the virtual machine: the approval prompt, accepted and declined, uninstalling from the installed folder, and a restart.
+- Updated: both READMEs, the example, the Glossary and `AGENTS.md`.
+
+Works when a normal user can install, update and remove the example from any folder by only approving the prompt, a broken update leaves the old version running, and a crashed service comes back by itself.
 
 ### Open points
 
-- [ ] _`O1`_ (from _`P1`_): a service that crashes stays stopped. Should Windows start it again?
-- [ ] _`O2`_ (from _`P1`_): a mistyped flag, such as `//install` or `--instal`, belongs to the program as far as the library knows, so the work runs. Should the library catch likely mistakes?
+- [x] _`O1`_ (from _`P1`_): a service that crashes stays stopped. Should Windows start it again? Resolved by _`D22`_.
+- [x] _`O2`_ (from _`P1`_): a mistyped flag, such as `//install` or `--instal`, belongs to the program as far as the library knows, so the work runs. Should the library catch likely mistakes? Resolved by _`D23`_.
 
 ## _`P3`_: Several services, limited rights
 
 `draft`
 
 Several services in one program, and a service that runs as its own limited user.
+
+### Open points
+
+- [ ] _`O3`_ (from _`P4`_): a program with several services can also have instances. The names of its services have to leave room for that, such as `example.browser$test`.
