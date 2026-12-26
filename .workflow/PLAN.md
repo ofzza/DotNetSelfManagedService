@@ -1,12 +1,14 @@
 # Plan
 
-`approved 2026-12-26`, revised (_`R2`_, _`R4`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_ and _`P3`_. Each segment is planned, built and tested before the next.
+`approved 2026-12-26`, revised (_`R2`_, _`R4`_, _`R6`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_ and _`P5`_. Each segment is planned, built and tested before the next.
 
 _`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
 
 _`R4`_ 2026-12-26: _`P3`_ is now only about accounts, and leaves users to the program. Several services moved to _`P5`_. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P5`_. Caused by _`D38`_.
 
-They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_) and 3.5 (_`P5`_) of the plan of the WindowsFamilyLink repository.
+_`R6`_ 2026-12-26: _`P6`_ (help) is added, and _`P5`_ is planned in detail. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_. Caused by _`D51`_ (SPEC.md).
+
+They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_), 3.6 (_`P6`_) and 3.5 (_`P5`_) of the plan of the WindowsFamilyLink repository.
 
 ## _`P1`_: One self-managed service
 
@@ -117,7 +119,7 @@ Account = ServiceAccount.Custom(getAccount, afterUninstall)
 - _`D40`_ (live): `getAccount` runs after all checks and before the first change, and can cancel the installation. When anything fails after it, including a first start that Windows refuses because of the account, everything is undone and `afterUninstall` is called, so that a program can remove a user it has just created.
 - _`D41`_ (live): Windows only starts a service with an account that has the right to "log on as a service". The library gives a custom account that right when it installs, as Windows' own Services window does. It does not take it away again, as another service may need it.
 - _`D42`_ (live): `afterUninstall` gets the arguments kept from `--install`, the arguments given with `--uninstall`, and the name of the account as Windows knows it. It runs once the service is gone and before the installed files are. With `Custom`, `--uninstall` therefore accepts program arguments. Otherwise it still refuses them. The README warns to delete only a user that the program has created itself.
-- _`D43`_ (live): an update never calls `getAccount`, and keeps a custom account and its password. When a new version changes between `FullRights` and `Limited`, the update applies that, and going back to the old version restores it. A change to or from `Custom` is refused, with the advice to uninstall first.
+- _`D43`_ (changed by _`D58`_): an update never calls `getAccount`, and keeps a custom account and its password. When a new version changes between `FullRights` and `Limited`, the update applies that, and going back to the old version restores it. A change to or from `Custom` is refused, with the advice to uninstall first.
 - _`D44`_ (live): the account only matters for the service. By hand, the program runs as whoever starts it.
 - _`D49`_ (live, refines _`D37`_): Windows creates a folder for a limited account in `C:\Windows\ServiceProfiles`, and none in `C:\Users`, and keeps it when the service is removed. `--uninstall` names that folder and leaves it, as the program may have stored data there. Rejected: removing it, which breaks the rule that the library never deletes data, and has to wait until Windows lets go of the folder.
   - Evidence. Virtual machine, 2026-12-26: more than a minute after the services were removed, and with none of their programs left, Windows still had the profiles of a limited and of a custom account loaded. After a restart it did not.
@@ -137,18 +139,82 @@ Works when the example runs with each of the three kinds in the virtual machine,
 - [ ] _`O4`_ (from _`D42`_): a program that has to ask something before it is uninstalled, such as whether to keep its data, needs to be called before the service is removed, and to be able to stop. WindowsFamilyLink needs this.
 - [ ] _`O5`_ (from _`D43`_): when the password of a custom account changes, the service does not start until Windows is given the new one. Uninstalling and installing again works. Should there be a shorter way?
 
+## _`P6`_: Help
+
+`approved 2026-12-26`. Built before _`P5`_, which adds its services to it.
+
+`--help` shows what a program offers. Serves _`D51`_ (SPEC.md).
+
+```
+Example service: shows how a self-managed service works.
+
+Usage: Example [flag] [--instance <name>] [arguments]
+
+  --install     Install and start the service, or update it
+  --uninstall   Stop and remove it
+  ...
+
+Arguments:
+  --file <path>   Where to write
+```
+
+### Decisions
+
+- _`D52`_ (live): `--help`, `-h` and `-?` show the help, in every style of a management flag, so also `/?` on Windows. It wins over everything else on the command line, so `--install --help` installs nothing. It needs no administrator rights, and its exit code is 0. A program can no longer use these flags itself. Rejected: a setting to switch it off, until a program needs one.
+- _`D53`_ (live): it shows the name and description, the management flags and the service's account. It leaves out what the program does not support, such as `--instance`. It describes what the program offers, and `--status` what is installed.
+- _`D54`_ (live): the library does not know the program's own arguments, so the author can describe them in `ArgumentsHelp`, which is shown as it is. Without it, that part is left out.
+- When the library refuses a command line, it also names `--help`.
+
+### Tests and documentation
+
+- The decisions are tested on every system.
+- Updated: both READMEs, the example, which describes its arguments, the Glossary (Management flag) and `AGENTS.md`.
+
+Works when `Example.exe --help` and `Example.exe /?` explain the example in a normal PowerShell, without an approval prompt.
+
 ## _`P5`_: Several services in one program
 
-`draft`. Built after _`P3`_, and planned in detail then.
+`approved 2026-12-26`. Built after _`P6`_.
 
 Serves _`D35`_ (SPEC.md).
+
+```csharp
+return await ServiceProgram.RunAsync(args, new ProgramDefinition
+{
+  Name = "example",
+  AllowSeparateInstall = true,
+  Services =
+  [
+    new() { Name = "web", Account = ServiceAccount.Limited, Configure = (builder, instance) => ... },
+    new() { Name = "jobs", Account = ServiceAccount.FullRights, Configure = (builder, instance) => ... },
+  ],
+});
+```
 
 ### Decisions
 
 - _`D45`_ (live): the name, description, account, work, and whether it can run by hand next to its service are set for each service separately. A program with one service keeps its simple form.
-- _`D46`_ (live): all services of a program share its files and its instance. An update replaces the files for all of them, and when one does not start, all go back to the old version.
-- _`D47`_ (live): `--install` always installs all services, with the same arguments. A program that needs different ones names them differently. All other flags, and running by hand, affect all services, or one with `--service <name>`.
+- _`D46`_ (refined by _`D57`_): all services of a program share its files and its instance. An update replaces the files for all of them, and when one does not start, all go back to the old version.
+- _`D47`_ (changed by _`D55`_): `--install` always installs all services, with the same arguments. A program that needs different ones names them differently. All other flags, and running by hand, affect all services, or one with `--service <name>`.
 - _`D48`_ (live): Windows knows the service `web` of the program `example` as `example.web`, and as `example.web$test` in the instance `test`.
+- _`D55`_ (live, changes _`D47`_): every management flag, and running by hand, affects all services, or only one with `--service <name>`. `--install` therefore also adds services that are missing, and somebody who only wants some of them has to name them each time. Arguments go to the services that the flag affects, so each can have its own. Rejected: `--install` updating only what is installed, as the same command would then do different things.
+- _`D56`_ (live): `--install` and `--uninstall` accept `--service` only when the author allows it with `AllowSeparateInstall`, which is off by default, as some services are useless without the others. The other flags always accept it. In a program with one service, `--service` belongs to the program.
+- _`D57`_ (live, refines _`D46`_): as the files are shared, `--install --service web` also updates the other installed services, which keep their arguments, and says so. It does not add missing ones. When anything fails, the installed services go back to the old version, and the ones just added are removed. The files are removed with the last service.
+- _`D58`_ (live, changes _`D43`_): when an update adds a service with a custom account, its `getAccount` is called. It is still never called for a service that is already installed.
+- _`D59`_ (live): an update is refused when a service is installed that the new version does not have. The message shows how to remove it with the installed program, which still knows it and can clean up its account. This includes the service of a program that used to have only one.
+- _`D60`_ (live): services start in the order in which the author lists them, and stop in reverse. The library does not wait until one is ready for the next.
+- _`D61`_ (live): by hand, all services run in one window, and Ctrl+C stops them all. When one fails, the others stop too, and the exit code shows it. They all have the rights of whoever started them.
+- _`D62`_ (live): when a service does not start in a first installation, everything is undone if any of the services has a custom account. Otherwise they all stay installed, so that somebody can find out why, as with one service.
+- _`D63`_ (live): `--status` lists every service, including those that are not installed, and `--help` lists all services with their descriptions and accounts. An unknown name after `--service` is refused, with the names that exist.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with the stand-in for Windows, above all going back when one of several services fails.
+- With real services, in the virtual machine: two services with different accounts and arguments, adding and removing one of them, an update of both, and one that does not start.
+- A second example shows a program with two services. It is also what the tests with real services install.
+- Updated: both READMEs, the Glossary (Service, Program) and `AGENTS.md`.
+
+Works when both services of the second example can be installed, updated, stopped and removed in the virtual machine, together and one by one, and nothing is left behind.
 
 ### Open points
 
