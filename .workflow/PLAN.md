@@ -1,6 +1,6 @@
 # Plan
 
-`approved 2026-12-26`, revised (_`R2`_, _`R4`_, _`R6`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_ and _`P5`_. Each segment is planned, built and tested before the next.
+`approved 2026-12-26`, revised (_`R2`_, _`R4`_, _`R6`_, _`R7`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_ and _`P7`_. Each segment is planned, built and tested before the next.
 
 _`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
 
@@ -8,7 +8,9 @@ _`R4`_ 2026-12-26: _`P3`_ is now only about accounts, and leaves users to the pr
 
 _`R6`_ 2026-12-26: _`P6`_ (help) is added, and _`P5`_ is planned in detail. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_. Caused by _`D51`_ (SPEC.md).
 
-They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_), 3.6 (_`P6`_) and 3.5 (_`P5`_) of the plan of the WindowsFamilyLink repository.
+_`R7`_ 2026-12-26: _`P7`_ (before and after installing) is added, last in the order. Caused by _`O4`_ and _`O6`_.
+
+They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_), 3.6 (_`P6`_) and 3.5 (_`P5`_) of the plan of the FamilyLinkWindows repository.
 
 ## _`P1`_: One self-managed service
 
@@ -59,7 +61,7 @@ Asks for administrator approval, copies itself to `Program Files`, updates an in
 - _`D13`_ (refined by _`D33`_, changes _`D10`_): without administrator rights, a flag that changes something shows Windows' approval prompt, and its result appears in the same terminal, with the same exit code. When the prompt is declined, or Windows cannot show one, it fails with a clear message. `--status` never asks. Rejected: showing the result in a second window, which stays the fallback if the spike fails.
   - Evidence. Spike 2026-12-26, in the virtual machine: the approved copy could reach the program that started it both by writing to its terminal and through a named pipe, and its exit code came back. Text written straight to the terminal was missing from a redirected output file, and text sent through the pipe was not. Declining the prompt is reported with its own error code (1223).
 - _`D14`_ (refined by _`D29`_, refines _`D7`_): `--install` copies the program to `Program Files\<service name>`, and the service runs from there. The original can be deleted afterwards.
-- _`D15`_ (live): the whole folder of the program is copied, or only the program file when it was built as a single file. Rejected: supporting single files only, as the service of WindowsFamilyLink needs a folder.
+- _`D15`_ (live): the whole folder of the program is copied, or only the program file when it was built as a single file. Rejected: supporting single files only, as the service of FamilyLinkWindows needs a folder.
 - _`D16`_ (live): when the service is not installed, but its folder in `Program Files` already exists and is not empty, `--install` refuses and names the folder, instead of overwriting files that may not be its own.
 - _`D17`_ (live, changes _`D7`_, refines _`D9`_): `--install` over an installed version updates it: it stops the service, replaces the files and starts it. The old arguments are kept, unless new ones are given, which replace all of them. When the new version does not start, or stops again within 5 seconds, the old version is put back and started, and the update counts as failed. Rejected: no way back, and uninstalling first.
 - _`D18`_ (live): an update replaces everything in the installed folder. The README tells programs to keep settings and data elsewhere, such as in `ProgramData`. The library itself neither creates nor deletes data.
@@ -136,8 +138,9 @@ Works when the example runs with each of the three kinds in the virtual machine,
 
 ### Open points
 
-- [ ] _`O4`_ (from _`D42`_): a program that has to ask something before it is uninstalled, such as whether to keep its data, needs to be called before the service is removed, and to be able to stop. WindowsFamilyLink needs this.
-- [ ] _`O5`_ (from _`D43`_): when the password of a custom account changes, the service does not start until Windows is given the new one. Uninstalling and installing again works. Should there be a shorter way?
+- [x] _`O4`_ (from _`D42`_): a program that has to ask something before it is uninstalled, such as whether to keep its data, needs to be called before the service is removed, and to be able to stop. FamilyLinkWindows needs this. Resolved by _`D64`_.
+- [x] _`O5`_ (from _`D43`_): when the password of a custom account changes, the service does not start until Windows is given the new one. Uninstalling and installing again works. Should there be a shorter way? Resolved by _`D69`_.
+- [x] _`O6`_ (from FamilyLinkWindows): when nothing is installed any more, `--uninstall` ends without calling the program. A program whose clean-up can only finish after a restart, such as deleting the user it created, needs to be called again to check or finish it. Resolved by _`D67`_.
 
 ## _`P6`_: Help
 
@@ -219,3 +222,34 @@ Works when both services of the second example can be installed, updated, stoppe
 ### Open points
 
 - [x] _`O3`_ (from _`P4`_): a program with several services can also have instances. The names of its services have to leave room for that, such as `example.browser$test`. Resolved by _`D48`_.
+
+## _`P7`_: Before and after installing
+
+`approved 2026-12-26`. Built after _`P5`_.
+
+A program can ask questions before it is installed or uninstalled, and do its own part afterwards. Serves _`S1`_ (SPEC.md).
+
+```csharp
+BeforeInstall = setup => ...,    // returns the arguments to use, or null to stop
+AfterInstall = setup => ...,
+BeforeUninstall = setup => ...,  // returns the arguments to use, or null to stop
+AfterUninstall = setup => ...,
+```
+
+### Decisions
+
+- _`D64`_ (live): all four are optional, and belong to the whole program, in `ServiceDefinition` and in `ProgramDefinition`. They get the program arguments, the instance, the service chosen with `--service`, the names of the services that are installed at that moment, and a way to write to the terminal.
+- _`D65`_ (live): `BeforeInstall` and `BeforeUninstall` run before Windows asks for approval, in the terminal in which the command was given, so they can ask questions there, also over SSH. They return the program arguments to go on with, such as an added `--keep-data`. The approved copy gets those, and does not ask again. They should change nothing yet, as anything can still fail. The README warns against returning a password, as every user of the PC can read arguments.
+- _`D66`_ (live): `AfterInstall` runs with administrator rights once an installation or update has worked and all chosen services run. When it fails, the services stay, and the exit code shows it.
+- _`D67`_ (live): `AfterUninstall` runs with administrator rights once the last service of the program, or of the instance, is gone, and before its files are removed. When nothing is installed, `--uninstall` still calls `BeforeUninstall`. If that returns arguments, `AfterUninstall` runs again, so that a clean-up can be checked or finished later. If it returns null, or there is no `BeforeUninstall`, nothing happens, nobody is asked for approval, and the exit code is 0.
+- _`D68`_ (live): returning null while there is something to do cancels it. Nothing is changed, and the exit code is 1. With one of the two uninstall callbacks, `--uninstall` accepts program arguments.
+- _`D69`_ (live): there is no shorter way when the password of a custom account changes. Uninstalling and installing again works, and something shorter can be added later without breaking a program.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with the stand-in for Windows, including which callback runs in which copy.
+- In the virtual machine: a question before the approval prompt whose answer reaches the approved copy, and a second `--uninstall`.
+- The second example asks whether to keep its files when it is uninstalled.
+- Updated: both READMEs, the second example and `AGENTS.md`.
+
+Works when the second example asks in the terminal, asks for approval once, does what was answered, and can check again afterwards without an approval prompt.

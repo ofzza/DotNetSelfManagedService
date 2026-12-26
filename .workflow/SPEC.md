@@ -1,6 +1,6 @@
 # Specification
 
-`approved 2026-12-26`: taken over from part 3 of the plan of the WindowsFamilyLink repository, where it was approved.
+`approved 2026-12-26`: taken over from part 3 of the plan of the FamilyLinkWindows repository, where it was approved.
 
 A small .NET library that lets one program run as a Windows service or from the command line, and manage itself as a service. It is the successor to `dotnet-standalone-service`, and knows nothing about the programs that use it.
 
