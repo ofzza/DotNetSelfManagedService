@@ -39,6 +39,8 @@ Every project lives in its own directory under `src/`, `tests/` or `samples/`, i
 
 The decisions are kept apart from the operating system. `ServiceCommands` decides what a management flag does, and only talks to a system through `IServiceManager`. Another system can be supported by adding another implementation, without changing the rest or the public API.
 
+Programs with one service and with several have different public descriptions, `ServiceDefinition` and `ProgramDefinition`. Both become a `ManagedProgram`, so that everything behind them exists only once.
+
 ### Glossary
 
 Terms used across code, comments and documentation. Use them as defined here. A new concept is added to this list in the change that introduces it (an agent proposes it first, see [WORKFLOW.md](./WORKFLOW.md) › "Glossary").
@@ -47,6 +49,8 @@ Terms used across code, comments and documentation. Use them as defined here. A 
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Management flag   | One of `--install`, `--uninstall`, `--start`, `--stop`, `--restart`, `--status` and `--help`, in any style, which the library handles itself. |
 | Program arguments | All other arguments. They belong to the program, and are kept for the service when given with `--install`.                                    |
+| Program           | What is installed, updated and removed as a whole. Has one or several services, which share its files.                                        |
+| Service           | One part of a program that Windows starts and stops by itself, with its own account and arguments.                                            |
 | Main service      | The service installed without a name of its own.                                                                                              |
 | Instance          | A further copy of the same service, installed under its own name with `--instance`.                                                           |
 | Approved copy     | The program, started a second time with administrator rights after someone approved it in Windows' prompt.                                    |

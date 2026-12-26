@@ -174,7 +174,7 @@ Works when `Example.exe --help` and `Example.exe /?` explain the example in a no
 
 ## _`P5`_: Several services in one program
 
-`approved 2026-12-26`. Built after _`P6`_.
+`implemented 2026-12-26`, approved 2026-12-26. Built after _`P6`_.
 
 Serves _`D35`_ (SPEC.md).
 

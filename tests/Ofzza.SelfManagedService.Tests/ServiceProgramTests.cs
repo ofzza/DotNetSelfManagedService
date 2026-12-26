@@ -16,11 +16,11 @@ public sealed class ServiceProgramTests
     Run(args, Definition, (builder, _) => configure(builder), services);
 
   private Task<int> Run(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, IServiceManager? services = null) =>
-    ServiceProgram.RunAsync(args, definition, (builder, instance) =>
+    ServiceProgram.RunAsync(args, ManagedProgram.From(definition, (builder, instance) =>
     {
       builder.Logging.ClearProviders();
       configure(builder, instance);
-    }, new() { Services = services, ProgramPath = "example.exe", AllowSlash = true, WatchInterval = TimeSpan.FromMilliseconds(20), Output = _output, Error = _error }, TestContext.Current.CancellationToken);
+    }), new() { Services = services, ProgramPath = "example.exe", AllowSlash = true, WatchInterval = TimeSpan.FromMilliseconds(20), Output = _output, Error = _error }, TestContext.Current.CancellationToken);
 
   [Fact]
   public async Task WithoutAManagementFlag_TheWorkRunsWithTheProgramsArguments()

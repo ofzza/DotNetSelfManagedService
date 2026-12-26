@@ -30,7 +30,7 @@ public sealed class InstallationTests : IDisposable
   private FakeServiceManager Services(Func<IReadOnlyList<string>, bool>? works = null) => new() { InstallRoot = _root, Works = works ?? (_ => true) };
 
   private int Execute(ManagementCommand command, FakeServiceManager services, string[]? arguments = null, bool singleFile = false, string? from = null, string? instance = null) =>
-    new ServiceCommands(new() { Name = "example", AllowInstances = true, Account = ServiceAccount.FullRights }, instance, new()
+    new ServiceCommands(ManagedProgram.From(new ServiceDefinition { Name = "example", AllowInstances = true, Account = ServiceAccount.FullRights }, (_, _) => { }), instance, null, new()
     {
       Services = services,
       ProgramPath = Path.Combine(from ?? _source, "example.exe"),

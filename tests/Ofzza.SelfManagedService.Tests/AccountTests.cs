@@ -19,7 +19,7 @@ public sealed class AccountTests : IDisposable
   public void Dispose() => _temp.Delete(recursive: true);
 
   private int Execute(ManagementCommand command, FakeServiceManager services, ServiceAccount account, string[]? arguments = null, string? instance = null) =>
-    new ServiceCommands(new() { Name = "example", AllowInstances = true, Account = account }, instance, new()
+    new ServiceCommands(ManagedProgram.From(new ServiceDefinition { Name = "example", AllowInstances = true, Account = account }, (_, _) => { }), instance, null, new()
     {
       Services = services,
       ProgramPath = Path.Combine(_source, "example.exe"),

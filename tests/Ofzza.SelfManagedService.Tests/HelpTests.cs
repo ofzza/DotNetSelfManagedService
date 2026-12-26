@@ -10,7 +10,7 @@ public sealed class HelpTests
 
   private async Task<string> Run(int exitCode, ServiceDefinition definition, bool allowSlash, params string[] args)
   {
-    var actual = await ServiceProgram.RunAsync(args, definition, (_, _) => Assert.Fail("The work was set up."),
+    var actual = await ServiceProgram.RunAsync(args, ManagedProgram.From(definition, (_, _) => Assert.Fail("The work was set up.")),
       new() { Services = _services, ProgramPath = "tool.exe", AllowSlash = allowSlash, Output = _output, Error = _error }, TestContext.Current.CancellationToken);
     Assert.Equal(exitCode, actual);
     Assert.Empty(_services.Calls);
@@ -33,7 +33,7 @@ public sealed class HelpTests
   [Fact]
   public void WithoutSlashFlags_TheyBelongToTheProgram()
   {
-    var line = ManagementCommandLine.Parse(["/?", "/help"], allowInstances: false, allowSlash: false);
+    var line = ManagementCommandLine.Parse(["/?", "/help"], ManagedProgram.From(Definition, (_, _) => { }), allowSlash: false);
 
     Assert.Null(line.Command);
     Assert.Equal(["/?", "/help"], line.ProgramArguments);
@@ -47,7 +47,7 @@ public sealed class HelpTests
   [InlineData("--help=topic")]
   [InlineData("--helper")]
   public void OtherArguments_AreNoHelp(string argument) =>
-    Assert.Equal([argument], ManagementCommandLine.Parse([argument], allowInstances: false, allowSlash: true).ProgramArguments);
+    Assert.Equal([argument], ManagementCommandLine.Parse([argument], ManagedProgram.From(Definition, (_, _) => { }), allowSlash: true).ProgramArguments);
 
   [Fact]
   public async Task OnlyWhatTheProgramSupports_IsShown()

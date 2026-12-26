@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,13 +32,35 @@ public static class ServiceProgram
   /// instance in lower case, or <see langword="null"/> for the main service, to keep their ports and data apart.
   /// </summary>
   /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
-  public static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
+  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(args);
+    ArgumentNullException.ThrowIfNull(definition);
+    ArgumentNullException.ThrowIfNull(configure);
+    return RunAsync(args, ManagedProgram.From(definition, configure), cancellationToken);
+  }
+
+  /// <summary>
+  /// The same, for a program with several services. Without a management flag, all of them run, or only the one
+  /// that is chosen with <c>--service &lt;name&gt;</c>.
+  /// </summary>
+  /// <param name="args">The arguments of <c>Main</c>.</param>
+  /// <param name="program">The program and its services.</param>
+  /// <param name="cancellationToken">Ends the work, in the same way as stopping the service or pressing Ctrl+C.</param>
+  /// <returns>0 when it worked, 1 when it failed, and 2 when the flags make no sense together.</returns>
+  public static Task<int> RunAsync(string[] args, ProgramDefinition program, CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(args);
+    ArgumentNullException.ThrowIfNull(program);
+    return RunAsync(args, ManagedProgram.From(program), cancellationToken);
+  }
+
+  private static async Task<int> RunAsync(string[] args, ManagedProgram program, CancellationToken cancellationToken)
+  {
     var (arguments, environment) = ApprovedCopy.Connect(args, ProgramEnvironment.Current());
     try
     {
-      return await RunAsync(arguments, definition, configure, environment, cancellationToken);
+      return await RunAsync(arguments, program, environment, cancellationToken);
     }
     finally
     {
@@ -47,14 +70,9 @@ public static class ServiceProgram
     }
   }
 
-  internal static async Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
+  internal static async Task<int> RunAsync(string[] args, ManagedProgram program, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
-    ArgumentNullException.ThrowIfNull(args);
-    ArgumentNullException.ThrowIfNull(definition);
-    ArgumentNullException.ThrowIfNull(configure);
-    definition.Validate();
-
-    var line = ManagementCommandLine.Parse(args, definition.AllowInstances, environment.AllowSlash, definition.Account.AfterUninstall is not null);
+    var line = ManagementCommandLine.Parse(args, program, environment.AllowSlash);
     if (line.Error is { } error)
     {
       environment.Error.WriteLine($"{error} See {ManagementCommandLine.FlagOf(ManagementCommand.Help)}.");
@@ -62,35 +80,56 @@ public static class ServiceProgram
     }
     if (line.Command == ManagementCommand.Help)
     {
-      HelpText.Write(definition, environment);
+      HelpText.Write(program, environment);
       return ExitCodes.Done;
     }
     return line.Command is { } command
-      ? new ServiceCommands(definition, line.Instance, environment).Execute(command, line.ProgramArguments, args)
-      : await RunWorkAsync(line, definition.ForInstance(line.Instance), configure, environment, cancellationToken);
+      ? new ServiceCommands(program, line.Instance, line.Service, environment).Execute(command, line.ProgramArguments, args)
+      : await RunWorkAsync(line, program, environment, cancellationToken);
   }
 
-  private static async Task<int> RunWorkAsync(ManagementCommandLine line, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, ProgramEnvironment environment, CancellationToken cancellationToken)
+  private static async Task<int> RunWorkAsync(ManagementCommandLine line, ManagedProgram program, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
-    var byHandOnly = !environment.IsService && !definition.AllowRunningNextToService;
-    if (byHandOnly && ServiceRuns(definition.Name, environment))
+    List<Work> works = [.. program.Services
+      .Where(s => line.Service is null || s.Key == line.Service)
+      .Select(s => new Work(s, s.Definition.ForInstance(line.Instance), line, environment))];
+    if (works.Find(w => w.IsByHandOnly && ServiceRuns(w.Name, environment)) is { } running)
     {
-      environment.Error.WriteLine($"{definition.Name} already runs as a service. Stop it first with --stop{(line.Instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {line.Instance}")}, to run it by hand.");
+      var flags = (program.HasSeveral ? $" {ManagementCommandLine.ServiceFlag} {running.Service.Key}" : "")
+        + (line.Instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {line.Instance}");
+      environment.Error.WriteLine($"{running.Name} already runs as a service. Stop it first with --stop{flags}, to run it by hand.");
       return ExitCodes.Failed;
     }
+    return works is [var only]
+      ? await RunOneAsync(only, environment, cancellationToken)
+      : await RunSeveralAsync(works, environment, cancellationToken);
+  }
 
-    var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+  /// <summary>One service that runs in this program.</summary>
+  private sealed record Work(ManagedService Service, ServiceDefinition Definition, ManagementCommandLine Line, ProgramEnvironment Environment)
+  {
+    public string Name => Definition.Name;
+    public bool IsByHandOnly => !Environment.IsService && !Definition.AllowRunningNextToService;
+
+    public HostApplicationBuilder CreateBuilder()
     {
-      Args = [.. line.ProgramArguments],
-      // A service starts in the system's own folder. Using the program's folder both ways means that
-      // appsettings.json is found, and that running by hand behaves the same as the service.
-      ContentRootPath = AppContext.BaseDirectory,
-    });
-    // Does nothing unless the system started the program as a service.
-    builder.Services.AddWindowsService(options => options.ServiceName = definition.Name);
-    configure(builder, line.Instance);
+      var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+      {
+        Args = [.. Line.ProgramArguments],
+        // A service starts in the system's own folder. Using the program's folder both ways means that
+        // appsettings.json is found, and that running by hand behaves the same as the service.
+        ContentRootPath = AppContext.BaseDirectory,
+      });
+      // Does nothing unless the system started the program as a service.
+      builder.Services.AddWindowsService(options => options.ServiceName = Name);
+      Service.Configure(builder, Line.Instance);
+      return builder;
+    }
+  }
 
-    using var host = builder.Build();
+  private static async Task<int> RunOneAsync(Work work, ProgramEnvironment environment, CancellationToken cancellationToken)
+  {
+    using var host = work.CreateBuilder().Build();
     var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
     lifetime.ApplicationStopping.Register(() =>
     {
@@ -101,18 +140,96 @@ public static class ServiceProgram
       }
     });
     await host.StartAsync(cancellationToken);
-    if (byHandOnly)
+    if (work.IsByHandOnly)
     {
-      _ = EndWhenServiceStartsAsync(definition.Name, environment, lifetime);
+      _ = EndWhenServiceStartsAsync(work.Name, environment, lifetime);
     }
     await host.WaitForShutdownAsync(cancellationToken);
+    return HasFailed(host) ? ReportFailure(work, environment) : ExitCodes.Done;
+  }
 
-    var failed = HasFailed(host);
-    if (failed)
+  /// <summary>
+  /// Runs several services by hand. Each has a host of its own, as when Windows runs them, so that their settings
+  /// and parts do not mix. When one fails, all stop. One that has nothing left to do ends alone.
+  /// </summary>
+  private static async Task<int> RunSeveralAsync(IReadOnlyList<Work> works, ProgramEnvironment environment, CancellationToken cancellationToken)
+  {
+    using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    // Normally every host waits for Ctrl+C itself, and they would all stop at once, in no particular order.
+    using var interrupted = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+    using var terminated = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+    void Stop(PosixSignalContext context)
     {
-      environment.Error.WriteLine($"{definition.Name} stopped because of an error.");
+      context.Cancel = true;
+      stop.Cancel();
     }
-    return failed ? ExitCodes.Failed : ExitCodes.Done;
+
+    var result = ExitCodes.Done;
+    var hosts = new Stack<IHost>();
+    var ends = new List<Task>();
+    try
+    {
+      foreach (var work in works)
+      {
+        var builder = work.CreateBuilder();
+        builder.Services.AddSingleton<IHostLifetime, NoLifetime>();
+        var host = builder.Build();
+        hosts.Push(host);
+        await host.StartAsync(stop.Token);
+        var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+        if (work.IsByHandOnly)
+        {
+          _ = EndWhenServiceStartsAsync(work.Name, environment, lifetime);
+        }
+        ends.Add(WaitForEndAsync(work, host, lifetime));
+      }
+      environment.Output.WriteLine($"{string.Join(", ", works.Select(w => w.Name))} are running. Press Ctrl+C to stop them.");
+      await Task.WhenAll(ends).WaitAsync(stop.Token);
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+    {
+    }
+    finally
+    {
+      while (hosts.TryPop(out var host))
+      {
+        using (host)
+        {
+          await host.StopAsync(CancellationToken.None);
+        }
+      }
+    }
+    return result;
+
+    async Task WaitForEndAsync(Work work, IHost host, IHostApplicationLifetime lifetime)
+    {
+      var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      using var registration = lifetime.ApplicationStopping.Register(ended.SetResult);
+      await ended.Task;
+      if (HasFailed(host))
+      {
+        result = ReportFailure(work, environment);
+        stop.Cancel();
+      }
+      else if (!stop.IsCancellationRequested)
+      {
+        // It has only said that it wants to stop. Stopping it again at the end does no harm.
+        await host.StopAsync(CancellationToken.None);
+      }
+    }
+  }
+
+  /// <summary>Leaves it to <see cref="RunSeveralAsync"/> when a host stops.</summary>
+  private sealed class NoLifetime : IHostLifetime
+  {
+    public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+  }
+
+  private static int ReportFailure(Work work, ProgramEnvironment environment)
+  {
+    environment.Error.WriteLine($"{work.Name} stopped because of an error.");
+    return ExitCodes.Failed;
   }
 
   /// <summary>The host logs a failed worker and stops as if nothing was wrong, so it has to be found here.</summary>

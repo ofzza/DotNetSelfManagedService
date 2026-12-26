@@ -4,12 +4,18 @@ namespace Ofzza.SelfManagedService;
 /// Decides what each management flag does, whatever the operating system. A command that finds nothing left to
 /// do succeeds, so that scripts can repeat it.
 /// </summary>
-internal sealed class ServiceCommands(ServiceDefinition main, string? instance, ProgramEnvironment environment)
+/// <param name="program">The program and its services.</param>
+/// <param name="instance">The instance to manage, or <see langword="null"/> for the main one.</param>
+/// <param name="service">The only service to manage, or <see langword="null"/> for all of them.</param>
+/// <param name="environment">What the library needs from the outside.</param>
+internal sealed class ServiceCommands(ManagedProgram program, string? instance, string? service, ProgramEnvironment environment)
 {
-  private readonly ServiceDefinition _definition = main.ForInstance(instance);
+  private const char InstanceSeparator = '$';
+
   private readonly string _instanceFlag = instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {instance}";
 
-  private string Name => _definition.Name;
+  /// <summary>The program with its instance. All its services run from the folder with this name.</summary>
+  private string ProgramName => instance is null ? program.Name : program.Name + InstanceSeparator + instance;
 
   /// <param name="command">What to do.</param>
   /// <param name="programArguments">The arguments to keep for the service.</param>
@@ -36,32 +42,49 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
 
   private int Execute(ManagementCommand command, IServiceManager services, IReadOnlyList<string> programArguments)
   {
-    var state = services.GetState(Name);
+    List<Target> all = [.. program.Services.Select(s =>
+    {
+      var definition = s.Definition.ForInstance(instance);
+      return new Target(s, definition, services.GetState(definition.Name), service is null || s.Key == service);
+    })];
+    List<Target> chosen = [.. all.Where(t => t.IsChosen)];
     return command switch
     {
-      ManagementCommand.Install => state == ServiceState.NotInstalled
-        ? Install(services, programArguments)
-        : Update(services, state, programArguments),
-      ManagementCommand.Uninstall => Uninstall(services, state, programArguments),
-      ManagementCommand.Status => Status(services, state),
-      _ when state == ServiceState.NotInstalled => Fail($"{Name} is not installed. Use --install{_instanceFlag} first."),
-      ManagementCommand.Start => Start(services, state),
-      ManagementCommand.Stop => Stop(services, state),
-      ManagementCommand.Restart => Restart(services, state),
+      ManagementCommand.Install => Install(services, all, programArguments),
+      ManagementCommand.Uninstall => Uninstall(services, chosen, programArguments),
+      ManagementCommand.Status => Status(services, chosen),
+      _ when chosen.All(t => !t.IsInstalled) => Fail($"{(chosen.Count == 1 ? chosen[0].Name : ProgramName)} is not installed. Use --install{FlagsFor(chosen)} first."),
+      // Somebody who only installed some of the services does not have to name them each time.
+      ManagementCommand.Start => Start(services, [.. chosen.Where(t => t.IsInstalled)]),
+      ManagementCommand.Stop => Stop(services, [.. chosen.Where(t => t.IsInstalled)]),
+      ManagementCommand.Restart => Restart(services, [.. chosen.Where(t => t.IsInstalled)]),
       _ => throw new ArgumentOutOfRangeException(nameof(command), command, null),
     };
   }
 
+  /// <summary>One service, and what was found out about it before anything changes.</summary>
+  private sealed record Target(ManagedService Service, ServiceDefinition Definition, ServiceState State, bool IsChosen)
+  {
+    public string Name => Definition.Name;
+    public ServiceAccount Account => Definition.Account;
+    public bool IsInstalled => State != ServiceState.NotInstalled;
+    public bool IsStopped => State is ServiceState.NotInstalled or ServiceState.Stopped;
+  }
+
+  /// <summary>What to add to <c>--install</c> or <c>--uninstall</c> to mean only these services.</summary>
+  private string FlagsFor(IReadOnlyList<Target> targets) =>
+    (program.AllowSeparateInstall && targets is [{ Service.Key: { } key }] ? $" {ManagementCommandLine.ServiceFlag} {key}" : "") + _instanceFlag;
+
   private int AskForApproval(ManagementCommand command, IServiceManager services, IReadOnlyList<string> allArguments)
   {
     var flag = ManagementCommandLine.FlagOf(command);
-    if (!environment.CanAskForApproval || OwnProgram is not { } program)
+    if (!environment.CanAskForApproval || OwnProgram is not { } path)
     {
       return Fail($"{flag} needs administrator rights. Open a terminal as administrator and try again.");
     }
     try
     {
-      return services.RunAsAdministrator(program, allArguments, environment.Output, environment.Error);
+      return services.RunAsAdministrator(path, allArguments, environment.Output, environment.Error);
     }
     catch (ServiceManagerException e)
     {
@@ -76,97 +99,290 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
   private string? OwnProgram =>
     environment.ProgramPath is { } path && !Path.GetFileNameWithoutExtension(path).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? path : null;
 
-  private int Install(IServiceManager services, IReadOnlyList<string> arguments)
+  /// <summary>
+  /// Adds the chosen services that are missing. As all services run from the same files, a new version also
+  /// updates the installed ones that were not chosen.
+  /// </summary>
+  private int Install(IServiceManager services, IReadOnlyList<Target> all, IReadOnlyList<string> arguments)
   {
-    if (OwnProgram is not { } program)
+    if (OwnProgram is not { } path)
     {
-      return NoOwnProgram();
+      return Fail("Start the program through its own executable to install it, not through 'dotnet <file>.dll'.");
     }
-    var files = new InstalledFiles(services.InstallRoot, Name, services);
-    var isInPlace = files.Contains(program);
-    if (!isInPlace && files.HasFiles)
+    var files = new InstalledFiles(services.InstallRoot, ProgramName, services);
+    if (FindUnknown(services, files) is { Count: > 0 } unknown)
+    {
+      return Fail(Explain(unknown));
+    }
+    var isInPlace = files.Contains(path);
+    var isFirst = all.All(t => !t.IsInstalled);
+    if (isFirst && !isInPlace && files.HasFiles)
     {
       return NotOurFolder(files);
     }
     RequireAdministrator(services);
-    AccountCredentials? credentials = null;
-    if (main.Account.GetAccount is { } getAccount)
+
+    List<Change> changes = [];
+    List<Target> unchanged = [];
+    foreach (var target in all)
     {
-      credentials = Call("choose an account", () => getAccount(new(arguments, instance, environment.Output)));
-      if (credentials is null)
+      if (!target.IsInstalled)
       {
-        return Fail("The installation was cancelled. Nothing was changed.");
+        if (target.IsChosen)
+        {
+          changes.Add(new(target, null, ForService(target, arguments), null));
+        }
+        continue;
       }
+      var old = services.GetInstalled(target.Name);
+      var hasNewArguments = target.IsChosen && arguments.Count > 0;
+      // The installed copy has no newer files to offer.
+      if (isInPlace && !hasNewArguments)
+      {
+        unchanged.Add(target);
+        continue;
+      }
+      var kind = target.Account.Kind;
+      if (old.Account != kind && (old.Account == AccountKind.Custom || kind == AccountKind.Custom))
+      {
+        return Fail($"{target.Name} runs as {old.AccountName}, and an update cannot change that to the account of this version. Use --uninstall{FlagsFor([target])} first, and install it again.");
+      }
+      // Otherwise a service that was made safer in a new version would quietly keep its full rights.
+      changes.Add(new(target, old, hasNewArguments ? ForService(target, arguments) : old.Arguments, old.Account == kind ? null : kind));
+    }
+    if (!isFirst && files.HasFiles && !isInPlace && !changes.Any(c => c.Old is { } old && files.Contains(old.ProgramPath)))
+    {
+      return NotOurFolder(files);
     }
 
-    var isCreated = false;
+    var result = changes.Count == 0 ? ExitCodes.Done : Apply(services, files, changes, isFirst, path, isInPlace, arguments);
+    if (result == ExitCodes.Done)
+    {
+      foreach (var target in unchanged.Where(t => t.IsChosen))
+      {
+        Say($"{target.Name} is already installed.");
+        Start(services, [target]);
+      }
+    }
+    return result;
+  }
+
+  /// <summary>What an installation does to one service.</summary>
+  /// <param name="Target">The service.</param>
+  /// <param name="Old">What is installed now, or <see langword="null"/> when the service is added.</param>
+  /// <param name="Arguments">What it is started with from now on.</param>
+  /// <param name="NewAccount">The kind of account to change to, or <see langword="null"/> to keep the account.</param>
+  private sealed record Change(Target Target, InstalledService? Old, IReadOnlyList<string> Arguments, AccountKind? NewAccount)
+  {
+    public string Name => Target.Name;
+
+    /// <summary>A service that nobody asked for keeps being stopped.</summary>
+    public bool Starts => Target.IsChosen || !Target.IsStopped;
+
+    public AccountCredentials? Credentials { get; set; }
+    public bool IsCreated { get; set; }
+  }
+
+  /// <summary>Makes all changes, or none.</summary>
+  private int Apply(IServiceManager services, InstalledFiles files, IReadOnlyList<Change> changes, bool isFirst, string path, bool isInPlace, IReadOnlyList<string> arguments)
+  {
+    List<Change> added = [.. changes.Where(c => c.Old is null)];
+    List<Change> updated = [.. changes.Where(c => c.Old is not null)];
+    // What somebody chose for the account cannot be corrected later, so such a service is not left behind.
+    var staysWhenNotStarting = isFirst && added.All(c => c.Target.Account.Kind != AccountKind.Custom);
+    var hasBegun = false;
+    var isComplete = false;
     try
     {
-      var installed = isInPlace ? program : files.Stage(program, environment.ProgramFolder);
+      foreach (var change in added)
+      {
+        if (change.Target.Account.GetAccount is { } getAccount)
+        {
+          change.Credentials = Call("choose an account", () => getAccount(new(arguments, instance, environment.Output)))
+            ?? throw new ServiceManagerException("It was cancelled.");
+        }
+      }
+
+      var installedPath = isInPlace ? path : files.Stage(path, environment.ProgramFolder);
+      hasBegun = true;
+      foreach (var change in updated.AsEnumerable().Reverse().Where(c => !c.Target.IsStopped))
+      {
+        services.Stop(change.Name);
+      }
       if (!isInPlace)
       {
         files.Swap();
       }
-      services.Create(_definition, installed, ForService(arguments), credentials);
-      isCreated = true;
-      if (credentials is null)
+      foreach (var change in changes)
       {
-        SayInstalled(files);
+        if (change.Old is null)
+        {
+          services.Create(change.Target.Definition, installedPath, change.Arguments, change.Credentials);
+          change.IsCreated = true;
+        }
+        else
+        {
+          // Until the new version has proven itself, a restart after a crash would get in the way of the old one.
+          services.Change(change.Target.Definition, installedPath, change.Arguments, change.NewAccount, restartAfterCrash: false);
+        }
       }
-      services.Start(Name);
+      if (staysWhenNotStarting)
+      {
+        isComplete = true;
+        return StartFirst(services, files, added);
+      }
+
+      List<Change> starting = [.. changes.Where(c => c.Starts)];
+      foreach (var change in starting)
+      {
+        services.Start(change.Name);
+      }
+      // A first installation has nothing better to go back to.
+      if (!isFirst && starting.Find(c => !services.StaysRunning(c.Name)) is { } stopped)
+      {
+        throw new ServiceManagerException($"{stopped.Name} stopped again right after it was started.");
+      }
+      foreach (var change in updated)
+      {
+        services.Change(change.Target.Definition, installedPath, change.Arguments, null, restartAfterCrash: true);
+      }
+      isComplete = true;
     }
-    catch (Exception e) when (IsExpected(e) && (!isCreated || credentials is not null))
+    catch (Exception e) when (!isComplete && IsExpected(e))
     {
-      return UndoInstall(services, files, isCreated, isInPlace, arguments, credentials, e.Message);
+      return GoBack(services, files, added, updated, hasBegun, isInPlace, arguments, e.Message);
     }
-    if (credentials is not null)
+
+    files.Keep();
+    foreach (var change in changes)
     {
-      SayInstalled(files);
+      if (change.Old is null)
+      {
+        SayInstalled(change, files);
+        Say($"{change.Name} is running.");
+      }
+      else
+      {
+        Say($"Updated {change.Name} in {files.Folder}. It is {(change.Starts ? "running" : "stopped, as before")}.");
+      }
     }
-    return Say($"{Name} is running.");
+    return ExitCodes.Done;
   }
 
-  private int SayInstalled(InstalledFiles files) => Say($"Installed {Name} in {files.Folder}. It starts with the system from now on.");
-
   /// <summary>
-  /// A service that was created but does not start is normally left in place, so that somebody can find out why.
-  /// With a custom account it is removed, as a wrong password can only be corrected by installing again.
+  /// A service that does not start in its first installation is left in place, so that somebody can find out why.
   /// </summary>
-  private int UndoInstall(IServiceManager services, InstalledFiles files, bool isCreated, bool isInPlace, IReadOnlyList<string> arguments, AccountCredentials? credentials, string reason)
+  private int StartFirst(IServiceManager services, InstalledFiles files, IReadOnlyList<Change> added)
   {
-    Fail($"{Name} could not be installed: {reason}");
+    foreach (var change in added)
+    {
+      SayInstalled(change, files);
+    }
+    var result = ExitCodes.Done;
+    foreach (var change in added)
+    {
+      try
+      {
+        services.Start(change.Name);
+        Say($"{change.Name} is running.");
+      }
+      catch (Exception e) when (IsExpected(e))
+      {
+        result = Fail(e.Message);
+      }
+    }
+    return result;
+  }
+
+  private int SayInstalled(Change change, InstalledFiles files) =>
+    Say($"Installed {change.Name} in {files.Folder}. It starts with the system from now on.");
+
+  /// <summary>Removes the services that were just added, and puts the old version of the others back.</summary>
+  private int GoBack(IServiceManager services, InstalledFiles files, IReadOnlyList<Change> added, IReadOnlyList<Change> updated, bool hasBegun, bool isInPlace, IReadOnlyList<string> arguments, string reason)
+  {
+    Fail(updated.Count > 0 ? $"The update failed: {reason}" : $"{string.Join(" and ", added.Select(c => c.Name))} could not be installed: {reason}");
     try
     {
-      if (isCreated)
+      foreach (var change in added.Reverse().Where(c => c.IsCreated))
       {
-        if (services.GetState(Name) != ServiceState.Stopped)
+        StopIfNeeded(services, change.Name);
+        services.Delete(change.Name);
+      }
+      if (hasBegun)
+      {
+        foreach (var change in updated.Reverse())
         {
-          services.Stop(Name);
+          StopIfNeeded(services, change.Name);
         }
-        services.Delete(Name);
       }
       if (!isInPlace)
       {
         files.PutBack();
       }
+      if (hasBegun)
+      {
+        foreach (var change in updated)
+        {
+          var old = change.Old!;
+          services.Change(change.Target.Definition, old.ProgramPath, old.Arguments, change.NewAccount is null ? null : old.Account, restartAfterCrash: true);
+        }
+      }
     }
     catch (Exception e) when (IsExpected(e))
     {
-      Fail($"Not everything could be undone: {e.Message}");
+      Fail(updated.Count > 0 ? $"The old version could not be put back either: {e.Message}" : $"Not everything could be undone: {e.Message}");
+      updated = [];
     }
-    if (credentials is not null)
+    // One that does not start must not keep the others from starting.
+    foreach (var change in hasBegun ? updated : [])
     {
-      AfterUninstall(arguments, [], credentials.Name);
+      try
+      {
+        if (!change.Target.IsStopped)
+        {
+          services.Start(change.Name);
+        }
+        Fail($"The old version of {change.Name} is back{(change.Target.IsStopped ? "" : ", and running")}.");
+      }
+      catch (Exception e) when (IsExpected(e))
+      {
+        Fail($"The old version of {change.Name} is back, but does not start: {e.Message}");
+      }
+    }
+    foreach (var change in added.Reverse())
+    {
+      if (change.Credentials is { } credentials)
+      {
+        TryAfterUninstall(change.Target, arguments, [], credentials.Name);
+      }
     }
     return ExitCodes.Failed;
   }
 
-  private void AfterUninstall(IReadOnlyList<string> installArguments, IReadOnlyList<string> arguments, string accountName) =>
-    Call("clean up after its service", () =>
+  private static void StopIfNeeded(IServiceManager services, string name)
+  {
+    if (services.GetState(name) != ServiceState.Stopped)
     {
-      main.Account.AfterUninstall?.Invoke(new(installArguments, arguments, instance, accountName, environment.Output));
-      return true;
-    });
+      services.Stop(name);
+    }
+  }
+
+  private bool TryAfterUninstall(Target target, IReadOnlyList<string> installArguments, IReadOnlyList<string> arguments, string accountName)
+  {
+    try
+    {
+      return Call("clean up after its service", () =>
+      {
+        target.Account.AfterUninstall?.Invoke(new(installArguments, arguments, instance, accountName, environment.Output));
+        return true;
+      });
+    }
+    catch (ServiceManagerException e)
+    {
+      Fail(e.Message);
+      return false;
+    }
+  }
 
   /// <summary>Whatever goes wrong in the program must not leave the library's own work half done.</summary>
   private static T Call<T>(string purpose, Func<T> callback)
@@ -181,189 +397,177 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
     }
   }
 
-  private int Update(IServiceManager services, ServiceState state, IReadOnlyList<string> arguments)
+  /// <summary>
+  /// Services that run from the installed files, but that this version does not have. Replacing the files would
+  /// break them, and only the version that has them can clean up their accounts.
+  /// </summary>
+  private List<(string Name, ServiceState State, string ProgramPath)> FindUnknown(IServiceManager services, InstalledFiles files)
   {
-    if (OwnProgram is not { } program)
-    {
-      return NoOwnProgram();
-    }
-    RequireAdministrator(services);
-    var files = new InstalledFiles(services.InstallRoot, Name, services);
-    var old = services.GetInstalled(Name);
-    if (files.HasFiles && !files.Contains(old.ProgramPath))
-    {
-      return NotOurFolder(files);
-    }
-    var isInPlace = files.Contains(program);
-    if (isInPlace && arguments.Count == 0)
-    {
-      // The installed copy has nothing newer to offer.
-      Say($"{Name} is already installed.");
-      return Start(services, state);
-    }
-
-    var kind = _definition.Account.Kind;
-    if (old.Account != kind && (old.Account == AccountKind.Custom || kind == AccountKind.Custom))
-    {
-      return Fail($"{Name} runs as {old.AccountName}, and an update cannot change that to the account of this version. Use --uninstall{_instanceFlag} first, and install it again.");
-    }
-    // Otherwise a service that was made safer in a new version would quietly keep its full rights.
-    AccountKind? newAccount = old.Account == kind ? null : kind;
-
-    var updated = isInPlace ? program : files.Stage(program, environment.ProgramFolder);
-    try
-    {
-      if (state != ServiceState.Stopped)
+    var known = program.Services.Select(s => s.Definition.ForInstance(instance).Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var suffix = instance is null ? "" : InstanceSeparator + instance;
+    return [.. services.Find(program.Name)
+      .Where(s => !known.Contains(s.Name) && s.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+      .Where(s =>
       {
-        services.Stop(Name);
-      }
-      if (!isInPlace)
-      {
-        files.Swap();
-      }
-      // Until the new version has proven itself, a restart after a crash would get in the way of the old one.
-      services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, newAccount, restartAfterCrash: false);
-      services.Start(Name);
-      if (!services.StaysRunning(Name))
-      {
-        throw new ServiceManagerException($"{Name} stopped again right after it was started.");
-      }
-    }
-    catch (Exception e) when (IsExpected(e))
-    {
-      return GoBack(services, files, old, newAccount is null ? null : old.Account, state != ServiceState.Stopped, e.Message);
-    }
-    services.Change(_definition, updated, arguments.Count > 0 ? ForService(arguments) : old.Arguments, null, restartAfterCrash: true);
-    files.Keep();
-    return Say($"Updated {Name} in {files.Folder}. It is running.");
+        var name = s.Name[..^suffix.Length];
+        return !name.Contains(InstanceSeparator, StringComparison.Ordinal)
+          && (name.Equals(program.Name, StringComparison.OrdinalIgnoreCase) || name.StartsWith(program.ServicePrefix, StringComparison.OrdinalIgnoreCase));
+      })
+      .Select(s => (s.Name, s.State, services.GetInstalled(s.Name).ProgramPath))
+      // Another program can have a name that looks like one of these services.
+      .Where(s => files.Contains(s.ProgramPath))
+      .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)];
   }
 
-  private int GoBack(IServiceManager services, InstalledFiles files, InstalledService old, AccountKind? oldAccount, bool start, string reason)
+  private string Explain(List<(string Name, ServiceState State, string ProgramPath)> unknown)
   {
-    Fail($"The update failed: {reason}");
-    try
-    {
-      if (services.GetState(Name) != ServiceState.Stopped)
-      {
-        services.Stop(Name);
-      }
-      files.PutBack();
-      services.Change(_definition, old.ProgramPath, old.Arguments, oldAccount, restartAfterCrash: true);
-      if (start)
-      {
-        services.Start(Name);
-      }
-      return Fail($"The old version of {Name} is back{(start ? ", and running" : "")}.");
-    }
-    catch (Exception e) when (IsExpected(e))
-    {
-      return Fail($"The old version could not be put back either: {e.Message}");
-    }
+    var names = string.Join(" and ", unknown.Select(s => s.Name));
+    // Without the others, when both versions allow that. The installed one says so when it does not.
+    var separate = program.AllowSeparateInstall && unknown is [var only] && only.Name.StartsWith(program.ServicePrefix, StringComparison.OrdinalIgnoreCase)
+      ? $" {ManagementCommandLine.ServiceFlag} {only.Name[program.ServicePrefix.Length..].Split(InstanceSeparator)[0]}"
+      : "";
+    return $"{names} {(unknown.Count == 1 ? "is" : "are")} installed, but not part of this version. Use the installed version to remove {(unknown.Count == 1 ? "it" : "them")} first: \"{unknown[0].ProgramPath}\" --uninstall{separate}{_instanceFlag}";
   }
 
-  private int Uninstall(IServiceManager services, ServiceState state, IReadOnlyList<string> arguments)
+  private int Uninstall(IServiceManager services, IReadOnlyList<Target> chosen, IReadOnlyList<string> arguments)
   {
+    var files = new InstalledFiles(services.InstallRoot, ProgramName, services);
+    if (service is null && FindUnknown(services, files) is { Count: > 0 } unknown)
+    {
+      return Fail(Explain(unknown));
+    }
     // Otherwise they are easily forgotten, and keep running.
-    var instances = Instances(services);
+    var instances = Instances(services, chosen);
     var left = instances.Count == 0 ? null : $"Still installed: {string.Join(", ", instances.Select(s => s.Name))}. Use --uninstall {ManagementCommandLine.InstanceFlag} <name> to remove one.";
-    if (state == ServiceState.NotInstalled)
+    foreach (var target in chosen.Where(t => !t.IsInstalled))
     {
-      Say($"{Name} is not installed.");
+      Say($"{target.Name} is not installed.");
+    }
+    List<Target> targets = [.. chosen.Where(t => t.IsInstalled).Reverse()];
+    if (targets.Count == 0)
+    {
       return left is null ? ExitCodes.Done : Say(left);
     }
 
     RequireAdministrator(services);
-    var files = new InstalledFiles(services.InstallRoot, Name, services);
-    var installed = services.GetInstalled(Name);
-    // Only for the account that belongs to this service alone. Looked up now, as it goes away with the service.
-    var profile = installed.Account == AccountKind.Limited ? services.FindProfileFolder(installed.AccountName) : null;
-    if (state != ServiceState.Stopped)
+    foreach (var target in targets.Where(t => !t.IsStopped))
     {
-      services.Stop(Name);
+      services.Stop(target.Name);
     }
-    services.Delete(Name);
-    Say($"Removed {Name}.");
+    var result = ExitCodes.Done;
+    var ranFromFolder = false;
+    foreach (var target in targets)
+    {
+      var installed = services.GetInstalled(target.Name);
+      ranFromFolder |= files.Contains(installed.ProgramPath);
+      // Only for the account that belongs to this service alone. Looked up now, as it goes away with the service.
+      var profile = installed.Account == AccountKind.Limited ? services.FindProfileFolder(installed.AccountName) : null;
+      services.Delete(target.Name);
+      Say($"Removed {target.Name}.");
+      if (profile is not null)
+      {
+        Say($"Windows keeps the folder of its account, as the program may have stored something there: {profile}");
+      }
+      // Right away, as it would never be called if removing the next service failed.
+      if (installed.Account == AccountKind.Custom && !TryAfterUninstall(target, [.. installed.Arguments.Skip(ForService(target, []).Count)], arguments, installed.AccountName))
+      {
+        result = ExitCodes.Failed;
+      }
+    }
     if (left is not null)
     {
       Say(left);
     }
-    if (profile is not null)
-    {
-      Say($"Windows keeps the folder of its account, as the program may have stored something there: {profile}");
-    }
-    var result = ExitCodes.Done;
-    if (installed.Account == AccountKind.Custom)
-    {
-      try
-      {
-        AfterUninstall(instance is null ? installed.Arguments : [.. installed.Arguments.Skip(2)], arguments, installed.AccountName);
-      }
-      catch (ServiceManagerException e)
-      {
-        result = Fail(e.Message);
-      }
-    }
     // Last, as this can include the files of the running program, which can then load nothing new.
-    if (files.Contains(installed.ProgramPath) && files.Remove(inUse: environment.ProgramPath is { } path && files.Contains(path)))
+    if (ranFromFolder && !IsStillUsed(services, files) && files.Remove(inUse: environment.ProgramPath is { } path && files.Contains(path)))
     {
       Say("Some of its files are still in use. They are removed when the system is restarted.");
     }
     return result;
   }
 
-  private int Start(IServiceManager services, ServiceState state)
+  private bool IsStillUsed(IServiceManager services, InstalledFiles files) =>
+    program.HasSeveral && (FindUnknown(services, files).Count > 0
+      || program.Services.Any(s => services.GetState(s.Definition.ForInstance(instance).Name) != ServiceState.NotInstalled));
+
+  private int Start(IServiceManager services, IReadOnlyList<Target> targets)
   {
-    if (state == ServiceState.Running)
+    foreach (var target in targets)
     {
-      return Say($"{Name} is already running.");
+      if (target.State == ServiceState.Running)
+      {
+        Say($"{target.Name} is already running.");
+        continue;
+      }
+      RequireAdministrator(services);
+      services.Start(target.Name);
+      Say($"{target.Name} is running.");
     }
-    RequireAdministrator(services);
-    services.Start(Name);
-    return Say($"{Name} is running.");
+    return ExitCodes.Done;
   }
 
-  private int Stop(IServiceManager services, ServiceState state)
+  private int Stop(IServiceManager services, IReadOnlyList<Target> targets)
   {
-    if (state == ServiceState.Stopped)
+    foreach (var target in targets.Reverse())
     {
-      return Say($"{Name} is already stopped.");
+      if (target.State == ServiceState.Stopped)
+      {
+        Say($"{target.Name} is already stopped.");
+        continue;
+      }
+      RequireAdministrator(services);
+      services.Stop(target.Name);
+      Say($"{target.Name} has stopped.");
     }
-    RequireAdministrator(services);
-    services.Stop(Name);
-    return Say($"{Name} has stopped.");
+    return ExitCodes.Done;
   }
 
-  private int Restart(IServiceManager services, ServiceState state)
+  private int Restart(IServiceManager services, IReadOnlyList<Target> targets)
   {
     RequireAdministrator(services);
-    if (state != ServiceState.Stopped)
+    foreach (var target in targets.Reverse().Where(t => !t.IsStopped))
     {
-      services.Stop(Name);
+      services.Stop(target.Name);
     }
-    services.Start(Name);
-    return Say($"{Name} is running again.");
+    foreach (var target in targets)
+    {
+      services.Start(target.Name);
+      Say($"{target.Name} is running again.");
+    }
+    return ExitCodes.Done;
   }
 
-  private int Status(IServiceManager services, ServiceState state)
+  private int Status(IServiceManager services, IReadOnlyList<Target> targets)
   {
-    foreach (var service in Instances(services).Prepend((Name, State: state)))
+    foreach (var (name, state) in targets.Select(t => (t.Name, t.State)).Concat(Instances(services, targets)))
     {
-      Say(service.State == ServiceState.NotInstalled
-        ? $"{service.Name} is not installed."
-        : $"{service.Name} is installed: {service.State.ToString().ToLowerInvariant()}.");
+      Say(state == ServiceState.NotInstalled
+        ? $"{name} is not installed."
+        : $"{name} is installed: {state.ToString().ToLowerInvariant()}.");
+    }
+    if (service is null)
+    {
+      foreach (var unknown in FindUnknown(services, new(services.InstallRoot, ProgramName, services)))
+      {
+        Say($"{unknown.Name} is installed, but not part of this version: {unknown.State.ToString().ToLowerInvariant()}.");
+      }
     }
     return ExitCodes.Done;
   }
 
   /// <summary>The installed instances, when the flag was not about a single one.</summary>
-  private List<(string Name, ServiceState State)> Instances(IServiceManager services) =>
-    main.AllowInstances && instance is null
-      ? [.. services.Find(main.InstancePrefix).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)]
+  private List<(string Name, ServiceState State)> Instances(IServiceManager services, IReadOnlyList<Target> targets) =>
+    program.AllowInstances && instance is null
+      ? [.. targets.SelectMany(t => services.Find(t.Definition.InstancePrefix)).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)]
       : [];
 
-  /// <summary>The instance is part of what Windows starts, so that the service knows which one it is.</summary>
-  private IReadOnlyList<string> ForService(IReadOnlyList<string> arguments) =>
-    instance is null ? arguments : [ManagementCommandLine.InstanceFlag, instance, .. arguments];
+  /// <summary>The service and the instance are part of what Windows starts, so that the program knows which one it is.</summary>
+  private IReadOnlyList<string> ForService(Target target, IReadOnlyList<string> arguments) =>
+  [
+    .. target.Service.Key is { } key ? (string[])[ManagementCommandLine.ServiceFlag, key] : [],
+    .. instance is null ? (string[])[] : [ManagementCommandLine.InstanceFlag, instance],
+    .. arguments,
+  ];
 
   /// <summary>Called before the first change, so that nothing is left half done.</summary>
   private static void RequireAdministrator(IServiceManager services)
@@ -375,8 +579,6 @@ internal sealed class ServiceCommands(ServiceDefinition main, string? instance, 
   }
 
   private static bool IsExpected(Exception e) => e is ServiceManagerException || InstalledFiles.IsFileProblem(e);
-
-  private int NoOwnProgram() => Fail("Start the program through its own executable to install it, not through 'dotnet <file>.dll'.");
 
   private int NotOurFolder(InstalledFiles files) =>
     Fail($"{files.Folder} already holds files that do not belong to the installed service. Move or delete that folder first.");

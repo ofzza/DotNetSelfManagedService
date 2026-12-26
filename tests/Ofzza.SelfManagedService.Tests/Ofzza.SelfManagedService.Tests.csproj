@@ -19,8 +19,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Ofzza.SelfManagedService\Ofzza.SelfManagedService.csproj" />
-    <!-- Not used as a library: the tests of real services install these two programs, which this copies next to them -->
+    <!-- Not used as a library: the tests of real services install these programs, which this copies next to them -->
     <ProjectReference Include="..\..\samples\Example\Example.csproj" />
+    <ProjectReference Include="..\..\samples\SeveralServices\SeveralServices.csproj" />
     <ProjectReference Include="..\AccountTestProgram\AccountTestProgram.csproj" />
   </ItemGroup>
 

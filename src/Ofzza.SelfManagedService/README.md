@@ -67,7 +67,7 @@ Account = ServiceAccount.Custom(
   afterUninstall: uninstall => uninstall.Output.WriteLine($"{uninstall.AccountName} is no longer used.")),
 ```
 
-- **`getAccount`** is only called when the service is installed for the first time, not for an update. It gets the arguments given with `--install`, and returns an account that exists by then, or `null` to cancel. If installing fails afterwards, for example because the password is wrong, everything is undone and `afterUninstall` is called.
+- **`getAccount`** is only called when the service is installed for the first time, not when it is updated. It gets the arguments given with `--install`, and returns an account that exists by then, or `null` to cancel. If installing fails afterwards, for example because the password is wrong, everything is undone and `afterUninstall` is called.
 - **`afterUninstall`** gets the arguments the service was started with, the ones given with `--uninstall`, and the name of the account. Delete an account here only if your program has created it, or you may delete somebody's own account.
 - **Both have administrator rights, but no terminal.** Write to their `Output`, and ask for a password in a window. Never take a password as an argument, as arguments are kept and can be read by every user of the PC.
 - **The account may log on as a service** from then on, as Windows demands. The library does not take that right away again, as another service may need it.
@@ -110,12 +110,68 @@ return await ServiceProgram.RunAsync(args, new()
 - **Windows knows the instance** as `example$test`, and shows it as "Example service (test)". The name of a service therefore cannot contain `$`.
 - **Without `AllowInstances`**, `--instance` belongs to the program, like any other argument.
 
+## Several services
+
+One program can have several services, for example because they need different accounts. Describe them in a `ProgramDefinition`:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Ofzza.SelfManagedService;
+
+return await ServiceProgram.RunAsync(args, new ProgramDefinition
+{
+  Name = "example",
+  DisplayName = "Example",
+  Description = "Serves a web page, and does jobs.",
+  AllowSeparateInstall = true,
+  Services =
+  [
+    new()
+    {
+      Name = "web",
+      Description = "Serves the web page.",
+      Account = ServiceAccount.Limited,
+      Configure = (builder, instance) => builder.Services.AddHostedService<Worker>(),
+    },
+    new()
+    {
+      Name = "jobs",
+      Description = "Does the jobs.",
+      Account = ServiceAccount.FullRights,
+      Configure = (builder, instance) => builder.Services.AddHostedService<Worker>(),
+    },
+  ],
+});
+```
+
+```powershell
+.\example.exe                                # runs all services by hand, in one window
+.\example.exe --service web                  # runs one of them by hand
+.\example.exe --install                      # installs all services, or updates them and adds missing ones
+.\example.exe --install --service web --port 81
+.\example.exe --stop --service jobs
+.\example.exe --uninstall                    # removes all services
+```
+
+- **Every flag affects all services**, or only one with `--service <name>`. If you only want some of them, name one each time you install.
+- **Installing and removing them separately** has to be allowed with `AllowSeparateInstall`. Leave it off when the services are useless without each other.
+- **Arguments go to the services that the flag affects.** `--install --port 81` replaces the arguments of all services, and `--install --service web --port 81` only those of `web`. Without arguments, each keeps its own.
+- **All services share one copy of the program.** So `--install --service web` also updates the other installed services, which keep their arguments, and stay stopped if they were. If anything goes wrong, all go back to the old version, and services that were just added are removed. The copy is removed with the last service.
+- **In a first installation**, a service that does not start is left installed, so that you can find out why. When one of the services has a custom account, everything is undone instead.
+- **They start in the order in which you list them**, and stop in reverse. Nothing waits until one of them is ready, so each has to cope with the others not being there yet.
+- **By hand**, each service has its own settings and dependency injection, as when Windows runs them, but all have the rights of whoever starts them. When one fails, all stop, and the exit code shows it.
+- **Do not rename or drop a service lightly.** An update is refused while a service is installed that the new version does not have, and shows the command that removes it with the installed version. The same happens when a program goes from one service to several.
+- **Windows knows the services** as `example.web` and `example.jobs`, and in an instance as `example.web$test`.
+- **In a program with one service**, `--service` belongs to the program, like any other argument.
+
 ## Layout
 
 | File                       | Holds                                                                          |
 | -------------------------- | ------------------------------------------------------------------------------ |
 | `ServiceProgram.cs`        | The public entry point, and running the work                                   |
 | `ServiceDefinition.cs`     | The public description of a service                                            |
+| `ProgramDefinition.cs`     | The public description of a program with several services                      |
+| `ManagedProgram.cs`        | What the library works with, for one service and for several                   |
 | `ManagementCommandLine.cs` | Splits the command line into a management flag and the program's own arguments |
 | `ServiceCommands.cs`       | Decides what each management flag does, whatever the system                    |
 | `ProgramEnvironment.cs`    | What the library needs from outside, so that tests can replace it              |

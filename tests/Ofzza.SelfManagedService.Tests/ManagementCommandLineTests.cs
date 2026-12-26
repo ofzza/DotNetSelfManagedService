@@ -3,7 +3,10 @@ namespace Ofzza.SelfManagedService.Tests;
 public sealed class ManagementCommandLineTests
 {
   private static ManagementCommandLine Parse(string[] args, bool allowInstances = true, bool allowSlash = true) =>
-    ManagementCommandLine.Parse(args, allowInstances, allowSlash);
+    ManagementCommandLine.Parse(args, Program(ServiceAccount.Limited, allowInstances), allowSlash);
+
+  private static ManagedProgram Program(ServiceAccount account, bool allowInstances = true) =>
+    ManagedProgram.From(new ServiceDefinition { Name = "example", AllowInstances = allowInstances, Account = account }, (_, _) => { });
 
   [Theory]
   [InlineData("--install", ManagementCommand.Install)]
@@ -144,7 +147,7 @@ public sealed class ManagementCommandLineTests
   {
     Assert.NotNull(Parse(["--uninstall", "--keep-data"]).Error);
 
-    var line = ManagementCommandLine.Parse(["--uninstall", "--keep-data"], allowInstances: true, allowSlash: true, allowUninstallArguments: true);
+    var line = ManagementCommandLine.Parse(["--uninstall", "--keep-data"], Program(ServiceAccount.Custom(_ => null, _ => { })), allowSlash: true);
 
     Assert.Equal(ManagementCommand.Uninstall, line.Command);
     Assert.Equal(["--keep-data"], line.ProgramArguments);
