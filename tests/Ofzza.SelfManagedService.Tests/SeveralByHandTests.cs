@@ -33,10 +33,10 @@ public sealed class SeveralByHandTests
     Name = name,
     Account = ServiceAccount.Limited,
     AllowRunningNextToService = nextToService,
-    Configure = (builder, instance) =>
+    Configure = (builder, service) =>
     {
       builder.Logging.ClearProviders();
-      builder.Services.AddHostedService(services => new Work(services, () => Note($"start {name} {builder.Configuration["port"]} {instance}"), () => Note($"stop {name}"), work));
+      builder.Services.AddHostedService(services => new Work(services, () => Note($"start {name} {builder.Configuration["port"]} {service.Instance}"), () => Note($"stop {name}"), work));
     },
   };
 

@@ -34,14 +34,32 @@ return await ServiceProgram.RunAsync(args, new()
   Name = "SelfManagedServiceAccountTest",
   Description = "Only exists for a moment, while the tests of Ofzza.SelfManagedService run.",
   Account = account,
-}, builder => builder.Services.AddHostedService(services => new WhoAmI(builder.Configuration["file"]!, builder.Configuration["end"], services.GetRequiredService<IHostApplicationLifetime>())));
+  AllowInstances = true,
+}, (builder, service) => builder.Services.AddHostedService(services => new WhoAmI(service, builder.Configuration["file"]!, builder.Configuration["end"], services.GetRequiredService<IHostApplicationLifetime>())));
 
-/// <summary>Writes down which account it runs as.</summary>
+/// <summary>Writes down which account it runs as, and where it can keep files.</summary>
+/// <param name="service">Where it should work.</param>
 /// <param name="file">Where to write it.</param>
 /// <param name="end">How the work ends: like a request that timed out, when the program is asked to stop, or only when it has to.</param>
 /// <param name="lifetime">Says when the program is asked to stop.</param>
-internal sealed class WhoAmI(string file, string? end, IHostApplicationLifetime lifetime) : BackgroundService
+internal sealed class WhoAmI(ServiceContext service, string file, string? end, IHostApplicationLifetime lifetime) : BackgroundService
 {
+  private static bool CanWrite(string directory)
+  {
+    var file = Path.Combine(directory, $"{Guid.NewGuid():N}.txt");
+    try
+    {
+      File.WriteAllText(file, "");
+      File.Delete(file);
+      return true;
+    }
+    // The directory of the other instance only exists in some tests.
+    catch (Exception e) when (e is UnauthorizedAccessException or DirectoryNotFoundException)
+    {
+      return false;
+    }
+  }
+
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
     if (OperatingSystem.IsWindows())
@@ -49,7 +67,10 @@ internal sealed class WhoAmI(string file, string? end, IHostApplicationLifetime 
       using var identity = WindowsIdentity.GetCurrent();
       var isAdministrator = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
       var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-      await File.WriteAllLinesAsync(file, [identity.Name, isAdministrator ? "administrator" : "limited", $"{profile} exists: {Directory.Exists(profile)}"], stoppingToken);
+      await File.WriteAllLinesAsync(file, [identity.Name, isAdministrator ? "administrator" : "limited", $"{profile} exists: {Directory.Exists(profile)}",
+        Directory.GetCurrentDirectory(),
+        $"own: {CanWrite(service.WorkingDirectory)}, shared: {CanWrite(service.SharedDirectory)}",
+        $"other: {CanWrite(Path.Combine(service.WorkingDirectory, "..", "$other"))}, above: {CanWrite(Path.Combine(service.WorkingDirectory, ".."))}"], stoppingToken);
     }
     if (end == "timeout")
     {

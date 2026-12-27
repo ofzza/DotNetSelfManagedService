@@ -56,6 +56,8 @@ A program can also [ask questions and do its own part](./src/Ofzza.SelfManagedSe
 
 The same program can also be installed several times, as [separate instances](./src/Ofzza.SelfManagedService/README.md#several-instances) with their own names.
 
+Every installed service [starts in a protected directory](./src/Ofzza.SelfManagedService/README.md#where-to-keep-files) of its own, where it can keep its files.
+
 Windows asks for approval before a service is changed. `--install` copies the program to `Program Files`, and also updates an installed version. See the [library's README](./src/Ofzza.SelfManagedService/README.md) for all the details, and [samples/Example](./samples/Example/README.md) for a complete program, or [samples/SeveralServices](./samples/SeveralServices/README.md) for one with [several services](./src/Ofzza.SelfManagedService/README.md#several-services).
 
 Only Windows services are supported for now. On other systems, the program can only be run by hand.

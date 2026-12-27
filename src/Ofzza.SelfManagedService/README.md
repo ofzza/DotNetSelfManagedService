@@ -19,23 +19,24 @@ return await ServiceProgram.RunAsync(args, new ServiceDefinition
 
 `Worker` is a normal [`BackgroundService`](https://learn.microsoft.com/dotnet/core/extensions/workers), and `builder` a normal `HostApplicationBuilder`, so logging, settings and dependency injection work as in any other .NET program. The program does not call `builder.Build()` or `Run()` itself. A web server needs another kind of builder, so it has to run as a host of its own inside a hosted service.
 
-| Command line                   | What it does                                                                             |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `example.exe`                  | Runs the work by hand. Ctrl+C ends it                                                    |
-| `example.exe --install [args]` | Installs the program as a service that starts with Windows, and starts it, or updates it |
-| `example.exe --uninstall`      | Stops the service and removes it                                                         |
-| `example.exe --start`          | Starts the installed service                                                             |
-| `example.exe --stop`           | Stops it, until it is started again or Windows restarts                                  |
-| `example.exe --restart`        | Stops it and starts it again                                                             |
-| `example.exe --status`         | Says whether it is installed and running                                                 |
-| `example.exe --help`           | Shows what the program offers                                                            |
+| Command line                      | What it does                                                                             |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `example.exe`                     | Runs the work by hand. Ctrl+C ends it                                                    |
+| `example.exe --install [args]`    | Installs the program as a service that starts with Windows, and starts it, or updates it |
+| `example.exe --uninstall`         | Stops the service and removes it                                                         |
+| `example.exe --uninstall --purge` | Also deletes the files that it keeps                                                     |
+| `example.exe --start`             | Starts the installed service                                                             |
+| `example.exe --stop`              | Stops it, until it is started again or Windows restarts                                  |
+| `example.exe --restart`           | Stops it and starts it again                                                             |
+| `example.exe --status`            | Says whether it is installed and running                                                 |
+| `example.exe --help`              | Shows what the program offers                                                            |
 
 - **Flags can be written in the Linux and the Windows style**, in any capitals: `--install`, `-Install` and `/INSTALL` mean the same. `-h`, `-?` and `/?` also show the help. The slash only works on Windows, as `/install` is a normal path elsewhere. The library takes these names in every style, so a program cannot use them for something else.
 - **Windows asks for approval** when a flag needs administrator rights and the terminal does not have them. The result appears in the same terminal. `--help`, `--status`, and flags that find nothing left to do, never ask.
 - **`--install` copies the program** to `Program Files\<service name>`, where only administrators can change it, and the service runs from there. The original can be deleted afterwards. The whole folder of the program is copied, so keep it in a folder of its own. For a program built as a single file, only that file is copied.
-- **`--install` over an installed version updates it.** Everything in the installed folder is replaced, so keep settings and data [elsewhere](#where-to-keep-data). If the new version does not start, or stops again within 5 seconds, the old one is put back. An update that was cut off, for example by a power failure, is made good by the next `--install`.
+- **`--install` over an installed version updates it.** Everything in the installed folder is replaced, so keep settings and data [elsewhere](#where-to-keep-files). If the new version does not start, or stops again within 5 seconds, the old one is put back. An update that was cut off, for example by a power failure, is made good by the next `--install`.
 - **Arguments given with `--install` are kept**, and passed to the service each time it starts: `example.exe --install --data D:\Data`. An update keeps them too, unless it is given new ones, which replace all of them. Never put a password or other secret there, as every user of the PC can read them.
-- **`--uninstall` removes the service and its copy** of the program, but no data. When it is started from the installed folder, a few files are still in use, and Windows removes them at the next restart. When it was cut off, use it again to remove the rest.
+- **`--uninstall` removes the service and its copy** of the program, but keeps [its files](#where-to-keep-files), unless `--purge` is added. When it is started from the installed folder, a few files are still in use, and Windows removes them at the next restart. When it was cut off, use it again to remove the rest.
 - **Stopping** can take up to 90 seconds before it counts as failed. .NET gives the work 30 seconds to end, unless the program sets another `ShutdownTimeout`.
 - **Windows starts the service again after a crash**, or when its work ends with an error: after 5 seconds, then 30 seconds, then every 5 minutes. A day without a crash starts the count over. In that time, Windows calls the service stopped, and `--stop` warns that it may come back.
 - **An error is whatever ends the work before somebody asks it to stop.** That includes a request that timed out, which .NET reports as cancelled, and a program that sets `Environment.ExitCode` before it stops itself. How the work ends after it was asked to stop makes no difference.
@@ -47,18 +48,48 @@ return await ServiceProgram.RunAsync(args, new ServiceDefinition
 
 ## What is different as a service
 
-- **Relative paths** mean another place. By hand they start at the folder of the terminal, but Windows starts a service in a folder of its own. Give full paths with `--install`.
+- **Relative paths** mean another place. By hand they start at the directory of the terminal, and as a service at its [working directory](#where-to-keep-files). Give full paths with `--install`.
 - **`appsettings.json` is read from the folder of the program**, both ways. That is also the content root.
 - **There is no window**, so nobody sees the console. Windows keeps warnings and errors in the Application log, which the Event Viewer shows.
 - **The account is another one**, so a program that works by hand may lack access as a service, see [Choosing an account](#choosing-an-account).
 - **`%NAME%` in an argument** is replaced by Windows when it starts the service, if a system variable has that name.
 - **Install from a folder that others cannot change**, such as your own Downloads folder. Whoever can change the program there decides what is installed.
 
-## Where to keep data
+## Where to keep files
 
-`C:\ProgramData` is the usual place, but it is not protected by itself: every user of the PC can create folders there, and put files into them. Do not trust settings from there unless your program has made sure that only the right accounts can change them.
+`--install` gives every program protected directories, and a service starts in one of them. So a program that writes `log.txt` finds it there, and not in a folder of Windows:
 
-A limited service cannot change files that somebody else has created there, for example by running the program by hand first. Use different files, or give its account access, such as with `icacls "C:\ProgramData\Example" /grant "NT SERVICE\example:(OI)(CI)M"`.
+```
+C:\ProgramData\example\
+  shared\        all instances
+  main\          the main service
+  $test\         the instance "test"
+```
+
+| Path               | As a service                       | By hand                       |
+| ------------------ | ---------------------------------- | ----------------------------- |
+| Current directory  | The working directory              | The directory of the terminal |
+| `WorkingDirectory` | `main`, or the one of the instance | The directory of the terminal |
+| `SharedDirectory`  | `shared`                           | The directory of the terminal |
+| `Installed`        | Both of them again                 | Both of the installed service |
+
+`configure` gets them as its second parameter:
+
+```csharp
+(builder, service) =>
+{
+  builder.Configuration["log"] ??= Path.Combine(service.WorkingDirectory, "log.txt");
+  builder.Configuration["settings"] ??= Path.Combine(service.SharedDirectory, "settings.json");
+  builder.Services.AddHostedService<Worker>();
+}
+```
+
+- **Only administrators, Windows and the services themselves** can open them. Other users see that they exist, but not what is in them. Even an administrator needs a terminal with administrator rights.
+- **All services of an instance share its working directory**, and the services of all instances share `shared`. So a service with full rights should not run programs or trust paths that it finds there, as a limited one could have put them there. Settings that only matter to one instance belong in its working directory, where a test instance cannot change them.
+- **When somebody else already has a directory with that name**, it is left alone, and the program gets `example-` with eight random characters. So never build the path yourself. The library only uses a directory that belongs to the administrators, and that it has marked as its own.
+- **A service does not start without its directories.** `--install` brings them back, but not what was in them.
+- **They outlive updates and `--uninstall`**, unless they are empty. `--uninstall --purge` also deletes the files of the instance, and those in `shared` with the last instance. It works later too. When an uninstalled instance has left files, `shared` stays until those are purged as well.
+- **To set something up by hand for the service**, use `service.Installed`. It is `null` when the service is not installed.
 
 ## Choosing an account
 
@@ -94,7 +125,7 @@ Account = ServiceAccount.Custom(
 
 ## Several instances
 
-One program can be installed several times, for example to watch one folder, and a test copy of it to watch another. Allow it with `AllowInstances`, and take the name of the instance as a second parameter, to keep what the instances use apart:
+One program can be installed several times, for example to watch one folder, and a test copy of it to watch another. Allow it with `AllowInstances`. Each instance has a [working directory](#where-to-keep-files) of its own. If something else has to differ too, the second parameter knows the instance:
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
@@ -106,10 +137,10 @@ return await ServiceProgram.RunAsync(args, new()
   DisplayName = "Example service",
   Account = ServiceAccount.Limited,
   AllowInstances = true,
-}, (builder, instance) =>
+}, (builder, service) =>
 {
   // null for the main service, or the name in lower case
-  builder.Configuration["data"] ??= Path.Combine(@"D:\Example", instance ?? "main");
+  builder.Configuration["title"] ??= service.Instance ?? "main";
   builder.Services.AddHostedService<Worker>();
 });
 ```
@@ -148,14 +179,14 @@ return await ServiceProgram.RunAsync(args, new ProgramDefinition
       Name = "watcher",
       Description = "Sorts every new file into a folder.",
       Account = ServiceAccount.Limited,
-      Configure = (builder, instance) => builder.Services.AddHostedService<Worker>(),
+      Configure = (builder, service) => builder.Services.AddHostedService<Worker>(),
     },
     new()
     {
       Name = "cleaner",
       Description = "Removes files that are too old.",
       Account = ServiceAccount.FullRights,
-      Configure = (builder, instance) => builder.Services.AddHostedService<Worker>(),
+      Configure = (builder, service) => builder.Services.AddHostedService<Worker>(),
     },
   ],
 });
@@ -193,35 +224,15 @@ A program can ask questions before it is installed or uninstalled, and do its ow
 | `AfterUninstall`  | With administrator rights, once the last service is gone                        | Clean up what the program has created itself   |
 
 ```csharp
+AfterInstall = async setup => await setup.Output.WriteLineAsync($"Put your settings into {setup.SharedDirectory}."),
 BeforeUninstall = async setup =>
 {
-  var hasData = Directory.Exists(@"C:\ProgramData\Example");
-  if (setup.InstalledNow.Count == 0 && !hasData)
-  {
-    return null; // nothing left to do
-  }
-  if (!hasData || setup.Arguments.Contains("--remove-data") || Console.IsInputRedirected)
+  if (setup.Purge || setup.WorkingDirectory is null || Console.IsInputRedirected)
   {
     return setup.Arguments;
   }
-  await setup.Output.WriteAsync("Delete the data too? [y/n] ");
-  return Console.ReadLine() == "y" ? [.. setup.Arguments, "--remove-data"] : setup.Arguments;
-},
-AfterUninstall = async setup =>
-{
-  if (!setup.Arguments.Contains("--remove-data") || !Directory.Exists(@"C:\ProgramData\Example"))
-  {
-    return;
-  }
-  try
-  {
-    Directory.Delete(@"C:\ProgramData\Example", recursive: true);
-    await setup.Output.WriteLineAsync("Deleted the data.");
-  }
-  catch (IOException)
-  {
-    await setup.Output.WriteLineAsync("Some data is still in use. Restart Windows, and use --uninstall --remove-data again.");
-  }
+  await setup.Output.WriteAsync("Delete its files too? [y/n] ");
+  return Console.ReadLine() == "y" ? [.. setup.Arguments, "--purge"] : setup.Arguments;
 },
 ```
 
@@ -231,6 +242,8 @@ AfterUninstall = async setup =>
 - **Never return a password**, as every user of the PC can read the arguments of a program. A custom account gets its password from [`getAccount`](#choosing-an-account).
 - **Scripts cannot answer questions.** Accept an argument for each answer, and check `Console.IsInputRedirected` before you ask.
 - **The two after** write to `setup.Output`, as `Console` may lead nowhere. When one of them fails, that is reported and the exit code is 1, but nothing is undone. `AfterInstall` runs after the services have started, and not at all when one of them did not start, so it should not matter if it runs again later.
+- **`WorkingDirectory` and `SharedDirectory`** say where the installed services keep their files, or are `null` as long as they do not exist, as before a first installation. Before approval, the program can usually not look inside.
+- **`BeforeUninstall` can add `--purge`** to what it returns, and sees in `Purge` whether it was given. With `null`, nothing is deleted. `AfterUninstall` runs while the files are still there.
 - **`InstalledBefore` and `InstalledNow`** name the installed services. An empty `InstalledBefore` means a first installation, otherwise it is an update.
 - **`--uninstall` can be repeated.** Some things can only be deleted after a restart. When nothing is installed any more, `BeforeUninstall` decides: with `null`, nothing happens and nobody is asked for approval. Otherwise `AfterUninstall` runs again, to finish.
 
@@ -243,6 +256,10 @@ AfterUninstall = async setup =>
 | `ProgramDefinition.cs`     | The public description of a program with several services                      |
 | `ManagedProgram.cs`        | What the library works with, for one service and for several                   |
 | `SetupContext.cs`          | What the callbacks before and after installing are told                        |
+| `ServiceContext.cs`        | What a service is told when its work is set up                                 |
+| `ServiceDirectories.cs`    | Finds, creates and deletes the directories where services work                 |
+| `IProtectedDirectories.cs` | Directories with rights on one system                                          |
+| `WindowsDirectories.cs`    | The implementation for Windows                                                 |
 | `ManagementCommandLine.cs` | Splits the command line into a management flag and the program's own arguments |
 | `ServiceCommands.cs`       | Decides what each management flag does, whatever the system                    |
 | `ProgramEnvironment.cs`    | What the library needs from outside, so that tests can replace it              |

@@ -13,6 +13,7 @@ internal static class HelpText
       [
         ("--install", "Install the services, which start with the system, or update them"),
         ("--uninstall", "Stop the services and remove them"),
+        ("--purge", "With --uninstall: also delete the files that they keep"),
         ("--start", "Start the services"),
         ("--stop", "Stop the services, until they are started again or the system restarts"),
         ("--restart", "Stop the services and start them again"),
@@ -24,6 +25,7 @@ internal static class HelpText
       [
         ("--install", "Install it as a service that starts with the system, or update it"),
         ("--uninstall", "Stop the service and remove it"),
+        ("--purge", "With --uninstall: also delete the files that it keeps"),
         ("--start", "Start the service"),
         ("--stop", "Stop the service, until it is started again or the system restarts"),
         ("--restart", "Stop the service and start it again"),

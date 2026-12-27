@@ -12,7 +12,7 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
   private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
   /// <summary>Tells the folders that this library has created from those of somebody else.</summary>
-  private const string Marker = ".self-managed-service";
+  public const string Marker = ".self-managed-service";
 
   private readonly string _new = Path.Combine(root, serviceName + "~new");
   private readonly string _old = Path.Combine(root, serviceName + "~old");
@@ -189,12 +189,23 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
     services.DeleteAtRestart(folder);
   }
 
-  private static void Delete(string folder)
+  public static void Delete(string folder)
   {
     if (Directory.Exists(folder))
     {
+      if (File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
+      {
+        // Only the link, and never what it leads to.
+        Directory.Delete(folder);
+        return;
+      }
       Retry(() =>
       {
+        // Windows refuses to delete read-only files.
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", EverythingInside).Where(f => f.IsReadOnly))
+        {
+          file.IsReadOnly = false;
+        }
         // The marker goes last, so that the rest can still be cleaned up when this is cut off.
         foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(e => e.Name != Marker))
         {
@@ -211,6 +222,9 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
       }, folder);
     }
   }
+
+  /// <summary>Without following links.</summary>
+  private static readonly EnumerationOptions EverythingInside = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
 
   private static void Move(string from, string to) => Retry(() => Directory.Move(from, to), from);
 

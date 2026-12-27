@@ -6,6 +6,7 @@ internal sealed class FakeServices : IServiceManager
   private readonly Dictionary<string, (InstalledService Service, ServiceState State, bool Restarts)> _services = new(StringComparer.OrdinalIgnoreCase);
 
   public required string InstallRoot { get; init; }
+  public IProtectedDirectories Directories { get; init; } = FakeDirectories.Somewhere();
   public bool HasAdministratorRights { get; set; } = true;
   public List<string> Calls { get; } = [];
 

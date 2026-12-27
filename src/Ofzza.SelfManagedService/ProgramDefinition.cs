@@ -67,8 +67,8 @@ public sealed record ProgramService
   public bool AllowRunningNextToService { get; init; }
 
   /// <summary>
-  /// Adds the work of the service, usually with <c>AddHostedService</c>. Also gets the name of the instance in
-  /// lower case, or <see langword="null"/> for the main one. Not called for a management flag.
+  /// Adds the work of the service, usually with <c>AddHostedService</c>. Also gets the
+  /// instance, and where to keep files. Not called for a management flag.
   /// </summary>
-  public required Action<HostApplicationBuilder, string?> Configure { get; init; }
+  public required Action<HostApplicationBuilder, ServiceContext> Configure { get; init; }
 }

@@ -17,10 +17,10 @@ public sealed class ServiceProgramTests
 
   private int _ownExitCode;
 
-  private Task<int> Run(string[] args, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken) =>
+  private Task<int> Run(string[] args, Action<HostApplicationBuilder, ServiceContext> configure, CancellationToken cancellationToken) =>
     Run(args, Definition, configure, null, cancellationToken);
 
-  private Task<int> Run(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, IServiceManager? services = null, CancellationToken? cancellationToken = null) =>
+  private Task<int> Run(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, ServiceContext> configure, IServiceManager? services = null, CancellationToken? cancellationToken = null) =>
     ServiceProgram.RunAsync(args, ManagedProgram.From(definition, (builder, instance) =>
     {
       builder.Logging.ClearProviders();
@@ -179,9 +179,9 @@ public sealed class ServiceProgramTests
     string? instance = "not set up";
     string? data = null;
 
-    var exitCode = await Run(args, Definition with { AllowInstances = true }, (builder, name) =>
+    var exitCode = await Run(args, Definition with { AllowInstances = true }, (builder, service) =>
     {
-      instance = name;
+      instance = service.Instance;
       builder.Services.AddHostedService(services => new Work(services, configuration => data = configuration["data"]));
     });
 

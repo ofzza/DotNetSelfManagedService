@@ -10,16 +10,13 @@ return await ServiceProgram.RunAsync(args, new()
   Account = ServiceAccount.Limited,
   AllowInstances = true,
   ArgumentsHelp = """
-      --file <path>           Where to write, instead of a file in ProgramData
+      --file <path>           Where to write, instead of example.log where it works
       --fail-after <seconds>  Fail after this time, to see the service start again
     """,
-}, (builder, instance) =>
+}, builder =>
 {
-  // Not next to the program, as an update replaces that whole folder. Every instance and account gets a file of
-  // its own, unless one was chosen with --file.
-  builder.Configuration["file"] ??= Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-    "SelfManagedServiceExample",
-    $"{instance ?? "main"} {Environment.UserName}.log");
+  // Without a path, it ends up where the program works: as a service in a protected directory of its own, and by
+  // hand in the directory of the terminal.
+  builder.Configuration["file"] ??= "example.log";
   builder.Services.AddHostedService<Worker>();
 });

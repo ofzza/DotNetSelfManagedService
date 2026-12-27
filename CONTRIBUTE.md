@@ -53,6 +53,8 @@ Terms used across code, comments and documentation. Use them as defined here. A 
 | Service           | One part of a program that Windows starts and stops by itself, with its own account and arguments.                                            |
 | Main service      | The service installed without a name of its own.                                                                                              |
 | Instance          | A further copy of the same service, installed under its own name with `--instance`.                                                           |
+| Working directory | The protected directory where the services of one instance start and keep their files.                                                        |
+| Shared directory  | The protected directory for files that all instances of a program need.                                                                       |
 | Approved copy     | The program, started a second time with administrator rights after someone approved it in Windows' prompt.                                    |
 | By hand           | Running the program without a management flag, from a terminal instead of as a service.                                                       |
 | Account           | What a service runs as. Limited: managed by Windows, with few rights. Full rights: can do everything. Custom: provided by the program.        |

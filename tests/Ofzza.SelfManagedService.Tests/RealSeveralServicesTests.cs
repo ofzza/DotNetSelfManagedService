@@ -35,7 +35,7 @@ public sealed class RealSeveralServicesTests : IDisposable
     Run(0, $"{Clock} is running", "--start");
     Run(0, $"{Cleaner} is running again", "--restart");
 
-    Run(0, $"Removed {Clock}", "--uninstall", "--keep-files");
+    Run(0, $"Removed {Clock}", "--uninstall");
     Assert.False(Directory.Exists(Installed), "The installed files are still there.");
   }
 
@@ -52,12 +52,12 @@ public sealed class RealSeveralServicesTests : IDisposable
     Run(0, $"Updated {Cleaner}", "--install", "--service", "cleaner", "--folder", _folder.FullName, "--keep", "5");
     WaitFor("cleaner.log", "keeps 5 lines");
 
-    Run(0, $"Removed {Clock}", "--uninstall", "--service", "clock", "--keep-files");
+    Run(0, $"Removed {Clock}", "--uninstall", "--service", "clock");
     Run(0, $"{Cleaner} is installed: running", "--status");
     Assert.True(Directory.Exists(Installed), "The files that the other service needs are gone.");
 
     Run(0, $"Installed {Clock}", "--install");
-    Run(0, $"Removed {Clock}", "--uninstall", "--keep-files");
+    Run(0, $"Removed {Clock}", "--uninstall");
   }
 
   [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
@@ -74,25 +74,25 @@ public sealed class RealSeveralServicesTests : IDisposable
     WaitFor("cleaner.log", "keeps 6 lines");
 
     // An added service that fails is removed again.
-    Run(0, $"Removed {Cleaner}", "--uninstall", "--service", "cleaner", "--keep-files");
+    Run(0, $"Removed {Cleaner}", "--uninstall", "--service", "cleaner");
     Run(1, $"The old version of {Clock} is back, and running", "--install", "--service", "cleaner", "--fail-after", "1");
     Run(0, $"{Cleaner} is not installed", "--status");
   }
 
   [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
-  public void TheProgram_CleansUpAfterItself_AndCanBeAskedAgain()
+  public void Settings_AreShared_ButEachInstanceHasItsOwnFiles()
   {
-    var files = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SelfManagedServicePair", "callbacks");
-    Run(0, files, "--install", "--instance", "callbacks");
-    WaitFor(Path.Combine(files, "cleaner.log"), "keeps 100 lines");
+    var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SelfManagedServicePair");
+    var own = Path.Combine(root, "$callbacks");
+    Run(0, own, "--install", "--instance", "callbacks");
+    WaitFor(Path.Combine(own, "cleaner.log"), "keeps 100 lines");
+    File.WriteAllText(Path.Combine(root, "shared", "keep.txt"), "7");
+    WaitFor(Path.Combine(own, "cleaner.log"), "keeps 7 lines");
 
-    var removed = Run(0, $"Deleted {files}.", "--uninstall", "--instance", "callbacks", "--remove-files");
+    var removed = Run(0, $"Its files stay in {own} and {Path.Combine(root, "shared")}.", "--uninstall", "--instance", "callbacks");
     Assert.Contains($"Removed {Clock}$callbacks", removed, StringComparison.Ordinal);
-    Assert.False(Directory.Exists(files));
-
-    // Something that could not be deleted the first time.
-    Directory.CreateDirectory(files);
-    Run(0, $"Deleted {files}.", "--uninstall", "--instance", "callbacks", "--remove-files");
+    Run(0, $"Deleted {own}.", "--uninstall", "--purge", "--instance", "callbacks");
+    Assert.False(Directory.Exists(root));
     Run(0, "is not installed", "--uninstall", "--instance", "callbacks");
   }
 
@@ -100,8 +100,8 @@ public sealed class RealSeveralServicesTests : IDisposable
   {
     if (Enabled)
     {
-      RealServiceTests.StartProgram(Program, ["--uninstall", "--keep-files"], []);
-      RealServiceTests.StartProgram(Program, ["--uninstall", "--instance", "callbacks", "--remove-files"], []);
+      RealServiceTests.StartProgram(Program, ["--uninstall", "--purge"], []);
+      RealServiceTests.StartProgram(Program, ["--uninstall", "--purge", "--instance", "callbacks"], []);
     }
     _folder.Delete(recursive: true);
   }

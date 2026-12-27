@@ -2,9 +2,11 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace Ofzza.SelfManagedService.Tests;
 
@@ -53,6 +55,112 @@ public sealed class RealAccountTests : IDisposable
     Run(1, "an update cannot change that", "--install");
     _kind = "limited";
     Run(0, $@"\ServiceProfiles\{Service}", "--uninstall");
+  }
+
+  [Theory(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  [InlineData("limited", false)]
+  [InlineData("custom", false)]
+  [InlineData("full", true)]
+  public void EachAccount_CanOnlyUseItsOwnDirectories(string kind, bool canDoEverything)
+  {
+    PrepareUser(User, _password);
+    _kind = "limited";
+    Run(0, "is running", "--install", "--instance", "other", "--file", File1);
+    Who();
+    Run(0, "has stopped", "--stop", "--instance", "other");
+
+    _kind = kind;
+    Run(0, "is running", "--install", "--file", File1);
+
+    var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Service);
+    Assert.Equal([Path.Combine(root, "main"), "own: True, shared: True", $"other: {canDoEverything}, above: {canDoEverything}"], Who()[3..]);
+  }
+
+  // Tried as such a user, as reading the rights back would only repeat a mistake in them.
+  [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AUserWithoutRights_CannotReadOrChangeAnything()
+  {
+    PrepareUser(User, _password);
+    _kind = "limited";
+    Run(0, "is running", "--install", "--file", File1);
+    var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Service);
+    var secret = Path.Combine(root, "main", "secret.txt");
+    File.WriteAllText(secret, "secret");
+
+    // Loaded now, as the user may not be able to read the folder of the tests.
+    var directories = new WindowsDirectories();
+    Assert.True(directories.IsTrusted(root));
+    Assert.True(LogonUserW(User, ".", _password, NetworkLogon, 0, out var token), "The test user could not be used.");
+    using (token)
+    {
+      WindowsIdentity.RunImpersonated(token, () =>
+      {
+        Assert.True(directories.IsTrusted(root));
+        Assert.Equal(["main", "shared"], Directory.GetDirectories(root).Select(d => Path.GetFileName(d)).Order(StringComparer.Ordinal));
+        Assert.StartsWith(Service, File.ReadAllText(Path.Combine(root, ".self-managed-service")), StringComparison.Ordinal);
+        Refused(() => File.ReadAllText(secret));
+        Refused(() => File.WriteAllText(secret, ""));
+        Refused(() => File.Delete(secret));
+        Refused(() => Directory.GetFiles(Path.Combine(root, "main")));
+        Refused(() => Directory.GetFiles(Path.Combine(root, "shared")));
+        Refused(() => File.WriteAllText(Path.Combine(root, "shared", "new.txt"), ""));
+        Refused(() => File.WriteAllText(Path.Combine(root, "new.txt"), ""));
+        Refused(() => Directory.CreateDirectory(Path.Combine(root, "$new")));
+        Refused(() => File.WriteAllText(Path.Combine(root, ".self-managed-service"), ""));
+        Refused(() => Directory.Move(Path.Combine(root, "main"), Path.Combine(root, "gone")));
+        Refused(() => Directory.Move(root, root + "-gone"));
+      });
+    }
+
+    // Only this counts, as anything else would mean that the test itself is wrong.
+    static void Refused(Action action)
+    {
+      var problem = Assert.ThrowsAny<SystemException>(action);
+      Assert.True(problem is UnauthorizedAccessException || problem.HResult == AccessDenied, $"Failed for another reason: {problem}");
+    }
+  }
+
+  [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  public void ADirectoryThatAUserHasPrepared_IsNotUsed()
+  {
+    PrepareUser(User, _password);
+    var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Service);
+    // Both are loaded now, as the user may not be able to read the folder of the tests.
+    var deny = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.CreateFiles, AccessControlType.Deny);
+    _ = new DirectoryInfo(AppContext.BaseDirectory).GetAccessControl();
+    Assert.True(LogonUserW(User, ".", _password, NetworkLogon, 0, out var token), "The test user could not be used.");
+    try
+    {
+      using (token)
+      {
+        WindowsIdentity.RunImpersonated(token, () =>
+        {
+          Directory.CreateDirectory(root);
+          File.WriteAllText(Path.Combine(root, ".self-managed-service"), Service);
+          // It could even keep administrators from looking inside.
+          var directory = new DirectoryInfo(root);
+          var security = directory.GetAccessControl();
+          security.AddAccessRule(deny);
+          directory.SetAccessControl(security);
+        });
+      }
+      _kind = "limited";
+
+      Run(0, "is running", "--install", "--file", File1);
+
+      var used = Path.GetDirectoryName(Who()[3])!;
+      Assert.Matches($"^{Service}-[0-9a-f]{{8}}$", Path.GetFileName(used));
+      Run(0, "Removed", "--uninstall", "--purge");
+      Assert.False(Directory.Exists(used));
+      Assert.True(Directory.Exists(root));
+    }
+    finally
+    {
+      if (Directory.Exists(root))
+      {
+        Directory.Delete(root, recursive: true);
+      }
+    }
   }
 
   // Windows hides the first ordinary window of a program that was started hidden, as the approved copy is.
@@ -143,7 +251,8 @@ public sealed class RealAccountTests : IDisposable
   {
     if (Enabled)
     {
-      Start("--uninstall");
+      Start("--uninstall", "--purge", "--instance", "other");
+      Start("--uninstall", "--purge");
     }
     _folder.Delete(recursive: true);
     if (Enabled)
@@ -160,7 +269,7 @@ public sealed class RealAccountTests : IDisposable
     {
       try
       {
-        if (File.ReadAllLines(File1) is { Length: 3 } lines)
+        if (File.ReadAllLines(File1) is { Length: 6 } lines)
         {
           File.Delete(File1);
           return lines;
@@ -227,6 +336,12 @@ public sealed class RealAccountTests : IDisposable
     using var key = Registry.Users.OpenSubKey(sid);
     return key is not null;
   }
+
+  private const int NetworkLogon = 3;
+  private const int AccessDenied = unchecked((int)0x80070005);
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+  private static extern bool LogonUserW(string name, string domain, string password, int kind, int provider, out SafeAccessTokenHandle token);
 
   private const int NotFound = 2;
   private const int UserExists = 2224;

@@ -28,6 +28,15 @@ public sealed record SetupContext
   /// </summary>
   public required IReadOnlyDictionary<string, IReadOnlyList<string>> InstalledArguments { get; init; }
 
+  /// <summary>Where the services of this instance keep their files, or <see langword="null"/> when it does not exist.</summary>
+  public string? WorkingDirectory { get; init; }
+
+  /// <summary>Where all instances keep common files, or <see langword="null"/> when it does not exist.</summary>
+  public string? SharedDirectory { get; init; }
+
+  /// <summary>Whether <c>--uninstall</c> also deletes the directories, because of <c>--purge</c>.</summary>
+  public bool Purge { get; init; }
+
   /// <summary>
   /// Writes to the terminal that the program was started from. After installing or uninstalling,
   /// <see cref="Console"/> may not reach it.

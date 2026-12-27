@@ -77,7 +77,7 @@ internal static class WindowsAccounts
     return profile?.GetValue("ProfileImagePath") is string folder && Directory.Exists(folder) ? folder : null;
   }
 
-  private static SecurityIdentifier? Find(string name)
+  public static SecurityIdentifier? Find(string name)
   {
     try
     {

@@ -307,7 +307,7 @@ Works when all tests pass on both systems and in the virtual machine, and each f
 
 ## _`P9`_: Directories to work in
 
-`approved 2026-12-27`. Built after _`P8`_.
+`implemented 2026-12-27`, approved 2026-12-27. Built after _`P8`_.
 
 A service starts in `C:\Windows\System32`, and any user may create folders in `C:\ProgramData`. So `--install` gives every program protected directories of its own, and a service starts in one of them. Serves _`D88`_ (SPEC.md).
 
@@ -338,6 +338,13 @@ Uninstalling:
 
 - _`D96`_ (live): `--uninstall` keeps the directories, says where they are, and that `--purge` deletes them. Empty ones are removed without a word. `--uninstall --purge` deletes the working directory of the instance, and `shared` and the rest with the last instance. It also works later, when only the directories are left.
 - _`D97`_ (live): `--purge` only means something with `--uninstall`, and is the program's own argument otherwise. It is refused with `--service` while other services of the instance stay. `BeforeUninstall` sees whether it was given, and can add it to the arguments it returns, so that a program can ask first. `AfterUninstall` runs before anything is deleted.
+
+Found while building:
+
+- `shared` also stays while an uninstalled instance has files left, which somebody chose to keep (refines _`D96`_).
+- A `null` from `BeforeUninstall` cancels when `--purge` was given and there is something to delete, as it may be the answer to a question (refines _`D97`_).
+- Windows also looks for libraries in the current directory. A service no longer does, as another service of the instance could put one there.
+- When one of several services failed by hand, the library could miss it and keep the others running, as it looked a moment too early. That came from _`D85`_, and is fixed.
 
 _Fragile:_ rights on Windows are easy to get slightly wrong. The tests check them as a user without rights, and not only by reading them back.
 

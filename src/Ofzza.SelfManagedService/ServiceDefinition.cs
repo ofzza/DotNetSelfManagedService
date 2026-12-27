@@ -26,9 +26,9 @@ public sealed record ServiceDefinition
   public required ServiceAccount Account { get; init; }
 
   /// <summary>
-  /// Whether the program can be installed several times, with <c>--instance &lt;name&gt;</c>. The program has to
-  /// keep the data and logs of its instances apart, so its <c>configure</c> should take the name of the instance. While this is off, <c>--instance</c> belongs to the
-  /// program, like any other argument.
+  /// Whether the program can be installed several times, with <c>--instance &lt;name&gt;</c>. Each instance
+  /// has a working directory of its own, see <see cref="ServiceContext"/>. While this is off, <c>--instance</c>
+  /// belongs to the program, like any other argument.
   /// </summary>
   public bool AllowInstances { get; init; }
 
@@ -60,7 +60,8 @@ public sealed record ServiceDefinition
   /// <summary>
   /// Called before <c>--uninstall</c> changes anything or asks for approval, like <see cref="BeforeInstall"/>.
   /// Also called when nothing is installed. Return <see langword="null"/> then, unless
-  /// <see cref="AfterUninstall"/> still has something to clean up.
+  /// <see cref="AfterUninstall"/> still has something to clean up, or <see cref="SetupContext.Purge"/> is on. Add
+  /// <c>--purge</c> to the arguments to delete the directories of the services too.
   /// </summary>
   public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeUninstall { get; init; }
 

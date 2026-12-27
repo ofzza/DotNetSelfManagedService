@@ -14,6 +14,6 @@ One program with two services. `clock` writes the time to a file every second, a
 .\SeveralServices.exe --uninstall
 ```
 
-Uninstalling asks whether to delete the files too, unless `--keep-files` or `--remove-files` is given.
+Uninstalling asks whether to delete the files too, unless `--purge` already says so. A script is not asked, and keeps them.
 
-They write to `C:\ProgramData\SelfManagedServicePair`, in a folder for each instance, unless `--folder` is given. `Program.cs` describes the services, and `Work.cs` does their work.
+As services, they write to `C:\ProgramData\SelfManagedServicePair\main`, or to the directory of their instance, unless `--folder` is given. Without `--keep`, the cleaner reads how many lines to keep from `keep.txt` in the `shared` directory next to it, which counts for all instances. `Program.cs` describes the services, and `Work.cs` does their work.

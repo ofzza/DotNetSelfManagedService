@@ -29,6 +29,19 @@ internal sealed record ProgramEnvironment
   /// <summary>What the program has set as its exit code.</summary>
   public Func<int> ExitCode { get; init; } = () => Environment.ExitCode;
 
+  /// <summary>Makes a directory the current one.</summary>
+  public Action<string> EnterDirectory { get; init; } = directory =>
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      WindowsDirectories.Enter(directory);
+    }
+    else
+    {
+      Directory.SetCurrentDirectory(directory);
+    }
+  };
+
   /// <summary>How often running by hand looks whether the service has started.</summary>
   public TimeSpan WatchInterval { get; init; } = TimeSpan.FromSeconds(2);
 

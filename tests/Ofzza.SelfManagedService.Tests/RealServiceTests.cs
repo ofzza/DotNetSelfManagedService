@@ -71,6 +71,25 @@ public sealed class RealServiceTests : IDisposable
     Run(0, "Example is not installed", "--status");
   }
 
+  // Without --file, the example writes to a file without a path.
+  [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AFileWithoutAPath_EndsUpInTheWorkingDirectory_AndOutlivesTheService()
+  {
+    var working = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Name, "main");
+    var file = Path.Combine(working, "example.log");
+
+    Run(0, working, "--install");
+    WaitForNewLine(file);
+    var lines = Lines(file);
+    Run(0, "Updated", "--install");
+    WaitForNewLine(file, lines);
+
+    Run(0, $"Its files stay in {working}.", "--uninstall");
+    Assert.True(File.Exists(file));
+    Run(0, $"Deleted {working}.", "--uninstall", "--purge");
+    Assert.False(Directory.Exists(Path.GetDirectoryName(working)));
+  }
+
   [Fact(Skip = NotEnabled, SkipUnless = nameof(Enabled))]
   public void AnUpdate_KeepsTheArguments_AndABrokenOneIsUndone()
   {
@@ -147,8 +166,8 @@ public sealed class RealServiceTests : IDisposable
     if (Enabled)
     {
       // Leaves nothing behind when the test fails halfway.
-      Start("--uninstall", "--instance", "test");
-      Start("--uninstall");
+      Start("--uninstall", "--purge", "--instance", "test");
+      Start("--uninstall", "--purge");
     }
     _folder.Delete(recursive: true);
   }
@@ -163,12 +182,14 @@ public sealed class RealServiceTests : IDisposable
 
   internal static (int ExitCode, string Text) StartProgram(string program, string[] arguments, Dictionary<string, string> variables)
   {
-    var start = new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true };
+    var start = new ProcessStartInfo(program, arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var (name, value) in variables)
     {
       start.Environment[name] = value;
     }
     using var process = Process.Start(start)!;
+    // Otherwise a program that asks something would wait forever, as nobody sees its question.
+    process.StandardInput.Close();
     var error = process.StandardError.ReadToEndAsync();
     var output = process.StandardOutput.ReadToEnd();
     process.WaitForExit();

@@ -32,7 +32,7 @@ internal sealed record ManagedProgram
   /// <summary>What the names of its services start with, when it has several.</summary>
   public string ServicePrefix => Name + ServiceSeparator;
 
-  public static ManagedProgram From(ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure)
+  public static ManagedProgram From(ServiceDefinition definition, Action<HostApplicationBuilder, ServiceContext> configure)
   {
     RefuseAsync(configure);
     definition.Validate();
@@ -117,4 +117,4 @@ internal sealed record ManagedProgram
 /// <param name="Key">What <c>--service</c> calls it, or <see langword="null"/> for the only service of a program.</param>
 /// <param name="Definition">How the system knows it, without an instance.</param>
 /// <param name="Configure">Adds its work.</param>
-internal sealed record ManagedService(string? Key, ServiceDefinition Definition, Action<HostApplicationBuilder, string?> Configure);
+internal sealed record ManagedService(string? Key, ServiceDefinition Definition, Action<HostApplicationBuilder, ServiceContext> Configure);

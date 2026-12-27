@@ -15,14 +15,17 @@ internal enum ManagementCommand
 /// <param name="Command">The management flag, or <see langword="null"/> to run the program's work.</param>
 /// <param name="Instance">The chosen instance, in lower case, or <see langword="null"/> for the main service.</param>
 /// <param name="Service">The chosen service, as the program writes it, or <see langword="null"/> for all of them.</param>
+/// <param name="Purge">Whether <c>--uninstall</c> also deletes the directories of the services.</param>
 /// <param name="ProgramArguments">Everything else, in its original order.</param>
 /// <param name="Error">Why the command line cannot be carried out, or <see langword="null"/>.</param>
-internal sealed record ManagementCommandLine(ManagementCommand? Command, string? Instance, string? Service, IReadOnlyList<string> ProgramArguments, string? Error)
+internal sealed record ManagementCommandLine(ManagementCommand? Command, string? Instance, string? Service, bool Purge, IReadOnlyList<string> ProgramArguments, string? Error)
 {
   public const string InstanceFlag = "--instance";
   public const string ServiceFlag = "--service";
+  public const string PurgeFlag = "--purge";
   private const string InstanceName = "instance";
   private const string ServiceName = "service";
+  private const string PurgeName = "purge";
 
   private static readonly Dictionary<string, ManagementCommand> Commands =
     new(Enum.GetValues<ManagementCommand>().ToDictionary(c => c.ToString()), StringComparer.OrdinalIgnoreCase)
@@ -44,7 +47,7 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
     // Before anything can be wrong with the other arguments, as this is what somebody tries who is lost.
     if (args.Any(a => Split(a, allowSlash) is ("--" or "-" or "/", var flag, null) && Commands.TryGetValue(flag, out var help) && help == ManagementCommand.Help))
     {
-      return new(ManagementCommand.Help, null, null, [], null);
+      return new(ManagementCommand.Help, null, null, false, [], null);
     }
 
     var commands = new List<(ManagementCommand Command, string Text)>();
@@ -104,9 +107,15 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
     var service = chosenServices.SingleOrDefault();
     if (commands.Count == 0)
     {
-      return new(null, instance, service, rest, null);
+      return new(null, instance, service, false, rest, null);
     }
     var (chosen, text) = commands[0];
+    // Anywhere else, it belongs to the program.
+    var purge = false;
+    if (chosen == ManagementCommand.Uninstall)
+    {
+      (rest, purge) = TakePurge(rest, allowSlash);
+    }
     if (service is not null && !program.AllowSeparateInstall && chosen is (ManagementCommand.Install or ManagementCommand.Uninstall))
     {
       return Refuse($"The services of this program belong together. Use {text} without {ServiceFlag}.");
@@ -118,10 +127,17 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
           || program.Services.Any(s => (service is null || s.Key == service) && s.Definition.Account.AfterUninstall is not null)));
     return !takesArguments && rest.Count > 0
       ? Refuse($"{text} takes no other arguments, but got: {string.Join(" ", rest)}.")
-      : new(chosen, instance, service, rest, null);
+      : new(chosen, instance, service, purge, rest, null);
   }
 
-  private static ManagementCommandLine Refuse(string error) => new(null, null, null, [], error);
+  /// <summary>Takes <c>--purge</c> out of the arguments of <c>--uninstall</c>, in any style.</summary>
+  public static (List<string> Others, bool Purge) TakePurge(IReadOnlyList<string> arguments, bool allowSlash)
+  {
+    List<string> rest = [.. arguments.Where(a => !(Split(a, allowSlash) is ("--" or "-" or "/", var name, null) && name.Equals(PurgeName, StringComparison.OrdinalIgnoreCase)))];
+    return (rest, rest.Count < arguments.Count);
+  }
+
+  private static ManagementCommandLine Refuse(string error) => new(null, null, null, false, [], error);
 
   /// <summary>Takes <c>--name=value</c> apart. The prefix is empty when the argument cannot be a flag.</summary>
   private static (string Prefix, string Name, string? Value) Split(string argument, bool allowSlash)

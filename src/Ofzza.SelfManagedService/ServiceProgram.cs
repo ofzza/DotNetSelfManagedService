@@ -30,11 +30,11 @@ public static class ServiceProgram
   }
 
   /// <summary>
-  /// The same, for a program that allows instances. <paramref name="configure"/> also gets the name of the
-  /// instance in lower case, or <see langword="null"/> for the main service, to keep their data apart.
+  /// The same, for a program that needs to know which instance it is, or where to keep files.
+  /// <paramref name="configure"/> also gets those.
   /// </summary>
   /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
-  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
+  public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, ServiceContext> configure, CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(args);
     ArgumentNullException.ThrowIfNull(definition);
@@ -86,15 +86,16 @@ public static class ServiceProgram
       return ExitCodes.Done;
     }
     return line.Command is { } command
-      ? new ServiceCommands(program, line.Instance, line.Service, environment).Execute(command, line.ProgramArguments, args)
+      ? new ServiceCommands(program, line.Instance, line.Service, environment).Execute(command, line.ProgramArguments, args, line.Purge)
       : await RunWorkAsync(line, program, environment, cancellationToken);
   }
 
   private static async Task<int> RunWorkAsync(ManagementCommandLine line, ManagedProgram program, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
+    var context = FindContext(program, line, environment);
     List<Work> works = [.. program.Services
       .Where(s => line.Service is null || s.Key == line.Service)
-      .Select(s => new Work(s, s.Definition.ForInstance(line.Instance), line, environment))];
+      .Select(s => new Work(s, s.Definition.ForInstance(line.Instance), line, context, environment))];
     if (works.Find(w => w.IsByHandOnly && ServiceRuns(w.Name, environment)) is { } running)
     {
       var flags = (program.HasSeveral ? $" {ManagementCommandLine.ServiceFlag} {running.Service.Key}" : "")
@@ -107,8 +108,41 @@ public static class ServiceProgram
       : await RunSeveralAsync(works, environment, cancellationToken);
   }
 
+  /// <summary>
+  /// A service works in its own directory from here on. Without it, the program must not start, as it would keep
+  /// its files somewhere else and not find its settings.
+  /// </summary>
+  private static ServiceContext FindContext(ManagedProgram program, ManagementCommandLine line, ProgramEnvironment environment)
+  {
+    var directories = environment.Services is { } services ? new ServiceDirectories(program.Name, line.Instance, services.Directories) : null;
+    if (environment.IsService)
+    {
+      var own = directories?.FindBoth()
+        ?? throw new InvalidOperationException($"The directories that {program.Name} works in are missing. Use --install{(line.Instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {line.Instance}")} to create them again.");
+      environment.EnterDirectory(own.WorkingDirectory);
+      return new() { Instance = line.Instance, WorkingDirectory = own.WorkingDirectory, SharedDirectory = own.SharedDirectory, Installed = own };
+    }
+    var current = Directory.GetCurrentDirectory();
+    return new() { Instance = line.Instance, WorkingDirectory = current, SharedDirectory = current, Installed = FindInstalled() };
+
+    InstalledDirectories? FindInstalled()
+    {
+      try
+      {
+        return program.Services.Any(s => environment.Services?.GetState(s.Definition.ForInstance(line.Instance).Name) is not (null or ServiceState.NotInstalled))
+          ? directories?.FindBoth()
+          : null;
+      }
+      // Not knowing is no reason to refuse to run.
+      catch (Exception e) when (e is ServiceManagerException || InstalledFiles.IsFileProblem(e))
+      {
+        return null;
+      }
+    }
+  }
+
   /// <summary>One service that runs in this program.</summary>
-  private sealed record Work(ManagedService Service, ServiceDefinition Definition, ManagementCommandLine Line, ProgramEnvironment Environment)
+  private sealed record Work(ManagedService Service, ServiceDefinition Definition, ManagementCommandLine Line, ServiceContext Context, ProgramEnvironment Environment)
   {
     public string Name => Definition.Name;
     public bool IsByHandOnly => !Environment.IsService && !Definition.AllowRunningNextToService;
@@ -128,7 +162,7 @@ public static class ServiceProgram
       {
         builder.Services.AddSingleton<IHostLifetime, WindowsLifetime>();
       }
-      Service.Configure(builder, Line.Instance);
+      Service.Configure(builder, Context);
       return builder;
     }
   }
@@ -221,9 +255,7 @@ public static class ServiceProgram
 
     async Task WaitForEndAsync(Work work, IHost host, Outcome outcome)
     {
-      var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-      using var registration = outcome.Lifetime.ApplicationStopping.Register(ended.SetResult);
-      await ended.Task;
+      await outcome.IsDecided;
       if (stop.IsCancellationRequested)
       {
         return;
@@ -267,6 +299,14 @@ public static class ServiceProgram
   {
     public IHostApplicationLifetime Lifetime { get; } = host.Services.GetRequiredService<IHostApplicationLifetime>();
     public bool HasFailed { get; private set; }
+
+    /// <summary>
+    /// Done once the program begins to stop and <see cref="HasFailed"/> is known. Waiting for
+    /// <see cref="Lifetime"/> itself could be too early, as it tells the last one to register first.
+    /// </summary>
+    public Task IsDecided => _decided.Task;
+
+    private readonly TaskCompletionSource _decided = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>What stops the program from outside.</summary>
     private CancellationToken _stop;
@@ -313,6 +353,7 @@ public static class ServiceProgram
       {
         service.ExitCode = ExitCodes.Failed;
       }
+      _decided.TrySetResult();
     }
 
     /// <summary>

@@ -20,6 +20,9 @@ internal interface IServiceManager
   /// <summary>Where programs are installed. Only administrators can change it.</summary>
   string InstallRoot { get; }
 
+  /// <summary>Directories for the files of the services.</summary>
+  IProtectedDirectories Directories { get; }
+
   /// <summary>Whether this program may change services.</summary>
   bool HasAdministratorRights { get; }
 

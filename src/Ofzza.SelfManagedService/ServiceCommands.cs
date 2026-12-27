@@ -16,13 +16,16 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
 
   private readonly string _instanceFlag = instance is null ? "" : $" {ManagementCommandLine.InstanceFlag} {instance}";
 
+  private ServiceDirectories DirectoriesOf(IServiceManager services) => new(program.Name, instance, services.Directories);
+
   /// <summary>The program with its instance. All its services run from the folder with this name.</summary>
   private string ProgramName => instance is null ? program.Name : program.Name + InstanceSeparator + instance;
 
   /// <param name="command">What to do.</param>
   /// <param name="programArguments">The arguments to keep for the service.</param>
   /// <param name="allArguments">The whole command line, to repeat it with administrator rights.</param>
-  public int Execute(ManagementCommand command, IReadOnlyList<string> programArguments, IReadOnlyList<string> allArguments)
+  /// <param name="purge">Whether uninstalling also deletes the directories of the services.</param>
+  public int Execute(ManagementCommand command, IReadOnlyList<string> programArguments, IReadOnlyList<string> allArguments, bool purge = false)
   {
     if (environment.Services is not { } services)
     {
@@ -34,16 +37,28 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       {
         return Fail(reason);
       }
-      var setup = FindSetup(services, programArguments);
+      if (command == ManagementCommand.Install || purge)
+      {
+        // Refuses when there are several, before anything is asked or changed.
+        _ = DirectoriesOf(services).Find();
+      }
+      var setup = FindSetup(services, programArguments) with { Purge = purge };
       // The approved copy gets the answers as its arguments, and has no terminal to ask in.
       if (environment.CanAskForApproval && Question(command) is { } ask)
       {
         if (Call($"prepare {ManagementCommandLine.FlagOf(command)}", () => ask(setup)) is { } answer)
         {
+          if (command == ManagementCommand.Uninstall)
+          {
+            var (rest, isAdded) = ManagementCommandLine.TakePurge(answer, environment.AllowSlash);
+            setup = setup with { Purge = purge || isAdded };
+            answer = rest;
+          }
           setup = setup with { Arguments = answer };
-          allArguments = CommandLine(command, answer);
+          allArguments = CommandLine(command, setup);
         }
-        else if (command == ManagementCommand.Uninstall && setup.InstalledBefore.Count == 0)
+        // With --purge, the program may have asked whether to delete something, so this can mean no.
+        else if (command == ManagementCommand.Uninstall && setup.InstalledBefore.Count == 0 && !HasSomethingToPurge(services, setup))
         {
           return Uninstall(services, [.. FindTargets(services).Where(t => t.IsChosen)], setup, cleansUpAgain: false);
         }
@@ -86,6 +101,7 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
 
   private SetupContext FindSetup(IServiceManager services, IReadOnlyList<string> arguments)
   {
+    var (working, shared) = DirectoriesOf(services).FindExisting();
     List<Target> installed = [.. FindTargets(services).Where(t => t.IsInstalled)];
     var isNeeded = program.BeforeInstall is not null || program.AfterInstall is not null || program.BeforeUninstall is not null || program.AfterUninstall is not null;
     List<string> names = [.. installed.Select(NameFor)];
@@ -99,6 +115,8 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       InstalledArguments = isNeeded
         ? installed.ToDictionary(NameFor, t => ProgramArguments(t, services.GetInstalled(t.Name)), StringComparer.OrdinalIgnoreCase)
         : new Dictionary<string, IReadOnlyList<string>>(),
+      WorkingDirectory = working,
+      SharedDirectory = shared,
       Output = environment.Output,
     };
   }
@@ -113,12 +131,13 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
   private static bool NeedsApproval(ServiceManagerException problem, IServiceManager services) =>
     problem.NeedsAdministrator && !services.HasAdministratorRights;
 
-  private IReadOnlyList<string> CommandLine(ManagementCommand command, IReadOnlyList<string> arguments) =>
+  private IReadOnlyList<string> CommandLine(ManagementCommand command, SetupContext setup) =>
   [
     ManagementCommandLine.FlagOf(command),
     .. service is null ? (string[])[] : [ManagementCommandLine.ServiceFlag, service],
     .. instance is null ? (string[])[] : [ManagementCommandLine.InstanceFlag, instance],
-    .. arguments,
+    .. setup.Purge ? (string[])[ManagementCommandLine.PurgeFlag] : [],
+    .. setup.Arguments,
   ];
 
   private List<Target> FindTargets(IServiceManager services) =>
@@ -237,10 +256,16 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       return NotOurFolder(files);
     }
 
-    RequireAdministratorFor(services, changes.Count > 0 || unchanged.Any(t => t.IsChosen && t.State != ServiceState.Running));
+    var directories = DirectoriesOf(services);
+    var isMissing = directories.FindBoth() is null;
+    RequireAdministratorFor(services, changes.Count > 0 || isMissing || unchanged.Any(t => t.IsChosen && t.State != ServiceState.Running));
     var result = changes.Count == 0 ? ExitCodes.Done : Apply(services, files, changes, isFirst, path, isInPlace, arguments);
     if (result == ExitCodes.Done)
     {
+      if (changes.Count == 0 && isMissing)
+      {
+        Say($"Created {Prepare(services).WorkingDirectory}, where it works.");
+      }
       foreach (var target in unchanged.Where(t => t.IsChosen))
       {
         Say($"{target.Name} is already installed.");
@@ -280,11 +305,19 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     using var interrupts = new Interrupts(environment);
     try
     {
+      var (working, shared) = DirectoriesOf(services).FindExisting();
       foreach (var change in added)
       {
         if (change.Target.Account.GetAccount is { } getAccount)
         {
-          change.Credentials = Call("choose an account", () => getAccount(new() { Arguments = arguments, Instance = instance, Output = environment.Output }))
+          change.Credentials = Call("choose an account", () => getAccount(new()
+          {
+            Arguments = arguments,
+            Instance = instance,
+            WorkingDirectory = working,
+            SharedDirectory = shared,
+            Output = environment.Output,
+          }))
             ?? throw new ServiceManagerException("It was cancelled.");
         }
       }
@@ -313,9 +346,12 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
           services.Change(change.Target.Definition, installedPath, change.Arguments, change.NewAccount, restartAfterCrash: false);
         }
       }
+      // Only now, as Windows does not know the accounts of new services before.
+      var works = Prepare(services).WorkingDirectory;
       if (staysWhenNotStarting)
       {
         isComplete = true;
+        Say($"Its files belong in {works}, where it is started.");
         return StartFirst(services, files, added);
       }
 
@@ -424,6 +460,10 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       Fail(updated.Count > 0 ? $"The old version could not be put back either: {e.Message}" : $"Not everything could be undone: {e.Message}");
       updated = [];
     }
+    if (hasBegun)
+    {
+      TryUpdateDirectories(services);
+    }
     // One that does not start must not keep the others from starting.
     foreach (var change in hasBegun ? updated : [])
     {
@@ -444,11 +484,72 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     {
       if (change.Credentials is { } credentials)
       {
-        TryAfterUninstall(change.Target, arguments, [], credentials.Name);
+        TryAfterUninstall(change.Target, arguments, [], credentials.Name, DirectoriesOf(services).FindExisting());
       }
     }
     return ExitCodes.Failed;
   }
+
+  /// <summary>Creates the directories of this instance, and gives its services access.</summary>
+  private InstalledDirectories Prepare(IServiceManager services)
+  {
+    var (own, all) = FindAccounts(services);
+    return DirectoriesOf(services).Prepare(own, all);
+  }
+
+  /// <summary>
+  /// Takes access away from services that are gone, and removes what they never used. Returns whether it worked,
+  /// as nothing else depends on it.
+  /// </summary>
+  private bool TryUpdateDirectories(IServiceManager services)
+  {
+    try
+    {
+      var directories = DirectoriesOf(services);
+      var (own, all) = FindAccounts(services);
+      if (own.Count == 0)
+      {
+        directories.RemoveEmpty(isLast: all.Count == 0);
+      }
+      directories.SetAccess(own, all);
+      return true;
+    }
+    catch (Exception e) when (IsExpected(e))
+    {
+      Fail($"Who can use the directories of its services could not be updated: {e.Message}");
+      return false;
+    }
+  }
+
+  /// <summary>The accounts of the installed services, of this instance and of all of them.</summary>
+  private (HashSet<string> Own, HashSet<string> All) FindAccounts(IServiceManager services)
+  {
+    HashSet<string> own = new(FindTargets(services).Where(t => t.IsInstalled).Select(t => services.GetInstalled(t.Name).AccountName), StringComparer.OrdinalIgnoreCase);
+    HashSet<string> all = new(own, StringComparer.OrdinalIgnoreCase);
+    var known = program.Services.Select(s => s.Definition.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    foreach (var (name, _) in services.Find(program.Name))
+    {
+      var parts = name.Split(InstanceSeparator, 2);
+      var installed = services.GetInstalled(name);
+      // Another program can have a name that looks like one of these services.
+      var isOurs = known.Contains(parts[0])
+        || (parts[0].StartsWith(program.ServicePrefix, StringComparison.OrdinalIgnoreCase) || parts[0].Equals(program.Name, StringComparison.OrdinalIgnoreCase))
+          && new InstalledFiles(services.InstallRoot, parts.Length == 1 ? program.Name : program.Name + InstanceSeparator + parts[1], services).Contains(installed.ProgramPath);
+      if (!isOurs)
+      {
+        continue;
+      }
+      all.Add(installed.AccountName);
+      if (string.Equals(parts.ElementAtOrDefault(1), instance, StringComparison.OrdinalIgnoreCase))
+      {
+        own.Add(installed.AccountName);
+      }
+    }
+    return (own, all);
+  }
+
+  private bool HasSomethingToPurge(IServiceManager services, SetupContext setup) =>
+    setup.Purge && DirectoriesOf(services).HasSomethingToPurge(isLast: FindAccounts(services).All.Count == 0);
 
   private static void StopIfNeeded(IServiceManager services, string name)
   {
@@ -458,18 +559,29 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     }
   }
 
-  private bool TryAfterUninstall(Target target, IReadOnlyList<string> installedArguments, IReadOnlyList<string> arguments, string accountName) =>
+  private bool TryAfterUninstall(Target target, IReadOnlyList<string> installedArguments, IReadOnlyList<string> arguments, string accountName, (string? Working, string? Shared) directories) =>
     target.Account.AfterUninstall is not { } callback || TryCall("clean up after its service", () => callback(new()
     {
       InstalledArguments = installedArguments,
       Arguments = arguments,
       Instance = instance,
+      WorkingDirectory = directories.Working,
+      SharedDirectory = directories.Shared,
       AccountName = accountName,
       Output = environment.Output,
     }));
 
   private bool TryCallback(string purpose, Func<SetupContext, Task>? callback, SetupContext setup, IServiceManager services) =>
-    callback is null || TryCall(purpose, () => callback(setup with { InstalledNow = [.. FindTargets(services).Where(t => t.IsInstalled).Select(NameFor)] }));
+    callback is null || TryCall(purpose, () =>
+    {
+      var (working, shared) = DirectoriesOf(services).FindExisting();
+      return callback(setup with
+      {
+        InstalledNow = [.. FindTargets(services).Where(t => t.IsInstalled).Select(NameFor)],
+        WorkingDirectory = working,
+        SharedDirectory = shared,
+      });
+    });
 
   private bool TryCall(string purpose, Func<Task> callback)
   {
@@ -551,7 +663,12 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     List<Target> targets = [.. chosen.Where(t => t.IsInstalled).Reverse()];
     // Something ended the last attempt after the service was gone, and so before the program could clean up.
     var hasLeftovers = targets.Count == 0 && files.HasLeftovers && !IsStillUsed(services, files);
-    var finishes = hasLeftovers || (cleansUpAgain && setup.InstalledBefore.Count == 0);
+    var purges = !IsStillUsedByOthers(services, files, targets) && HasSomethingToPurge(services, setup);
+    if (setup.Purge && service is not null && IsStillUsedByOthers(services, files, targets))
+    {
+      return Fail($"The other services still use what {ManagementCommandLine.PurgeFlag} would delete. Leave out {ManagementCommandLine.ServiceFlag}, or uninstall them first.");
+    }
+    var finishes = hasLeftovers || (targets.Count == 0 && purges) || (cleansUpAgain && setup.InstalledBefore.Count == 0);
     if (targets.Count > 0 || finishes)
     {
       RequireAdministrator(services);
@@ -564,7 +681,7 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       Say($"{target.Name} is not installed.");
     }
 
-    using var interrupts = new Interrupts(environment) { AreIgnored = targets.Count > 0 || hasLeftovers };
+    using var interrupts = new Interrupts(environment) { AreIgnored = targets.Count > 0 || finishes };
     foreach (var target in targets.Where(t => !t.IsStopped))
     {
       services.Stop(target.Name);
@@ -583,14 +700,14 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
       }
       else
       {
-        result = Fail($"{IsRemovedLater(target.Name)} Then use --uninstall{FlagsFor([target])} again, to remove its files.");
+        result = Fail($"{IsRemovedLater(target.Name)} Then use --uninstall{FlagsFor([target])}{(setup.Purge ? " " + ManagementCommandLine.PurgeFlag : "")} again, to remove its files.");
       }
       if (profile is not null)
       {
         Say($"Windows keeps the folder of its account, as the program may have stored something there: {profile}");
       }
       // Right away, as it would never be called if removing the next service failed.
-      if (installed.Account == AccountKind.Custom && !TryAfterUninstall(target, ProgramArguments(target, installed), setup.Arguments, installed.AccountName))
+      if (installed.Account == AccountKind.Custom && !TryAfterUninstall(target, ProgramArguments(target, installed), setup.Arguments, installed.AccountName, DirectoriesOf(services).FindExisting()))
       {
         result = ExitCodes.Failed;
       }
@@ -601,7 +718,7 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     }
     if ((targets.Count == 0 && !finishes) || IsStillUsed(services, files))
     {
-      return result;
+      return targets.Count == 0 || TryUpdateDirectories(services) ? result : ExitCodes.Failed;
     }
     if (!TryCallback("clean up", program.AfterUninstall, setup, services))
     {
@@ -616,8 +733,41 @@ internal sealed class ServiceCommands(ManagedProgram program, string? instance, 
     {
       Say($"Removed what was left of it in {services.InstallRoot}.");
     }
-    return result;
+    if (setup.Purge)
+    {
+      Purge(services);
+    }
+    else
+    {
+      SayWhatStays(services);
+    }
+    return TryUpdateDirectories(services) ? result : ExitCodes.Failed;
   }
+
+  private void Purge(IServiceManager services)
+  {
+    var (deleted, left) = DirectoriesOf(services).Purge(isLast: FindAccounts(services).All.Count == 0);
+    foreach (var directory in deleted)
+    {
+      Say($"Deleted {directory}.");
+    }
+    if (left.Count > 0)
+    {
+      Say($"What the instances share stays, as an uninstalled one still has files: {string.Join(", ", left)}.");
+    }
+  }
+
+  private void SayWhatStays(IServiceManager services)
+  {
+    if (DirectoriesOf(services).RemoveEmpty(isLast: FindAccounts(services).All.Count == 0) is { Count: > 0 } kept)
+    {
+      Say($"Its files stay in {string.Join(" and ", kept)}. Use --uninstall {ManagementCommandLine.PurgeFlag}{_instanceFlag} to delete them.");
+    }
+  }
+
+  /// <summary>Whether something stays installed that is not about to be removed.</summary>
+  private bool IsStillUsedByOthers(IServiceManager services, InstalledFiles files, IReadOnlyList<Target> targets) =>
+    FindTargets(services).Any(t => t.IsInstalled && targets.All(r => r.Name != t.Name)) || FindUnknown(services, files).Count > 0;
 
   private static string IsRemovedLater(string name) =>
     $"{name} is only removed once other programs, such as the Services window, let go of it. Close them, or restart Windows.";

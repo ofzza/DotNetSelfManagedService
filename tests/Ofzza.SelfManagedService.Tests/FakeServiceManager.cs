@@ -14,6 +14,7 @@ internal sealed class FakeServiceManager(ServiceState state = ServiceState.NotIn
   public List<(string Name, ServiceState State)> Others { get; } = [];
 
   public string InstallRoot { get; init; } = Path.Combine(Path.GetTempPath(), "self-managed-service-not-used");
+  public IProtectedDirectories Directories { get; init; } = FakeDirectories.Somewhere();
   public bool HasAdministratorRights { get; init; } = true;
 
   public InstalledService Installed { get; set; } = new("/elsewhere/example.exe", [], AccountKind.FullRights, "FullRights");

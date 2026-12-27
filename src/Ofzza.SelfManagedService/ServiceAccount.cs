@@ -57,6 +57,12 @@ public sealed record AccountContext
   /// <summary>The instance in lower case, or <see langword="null"/> for the main service.</summary>
   public string? Instance { get; init; }
 
+  /// <inheritdoc cref="SetupContext.WorkingDirectory"/>
+  public string? WorkingDirectory { get; init; }
+
+  /// <inheritdoc cref="SetupContext.SharedDirectory"/>
+  public string? SharedDirectory { get; init; }
+
   /// <summary>Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</summary>
   public required TextWriter Output { get; init; }
 }
@@ -75,6 +81,12 @@ public sealed record AccountRemovedContext
 
   /// <summary>The account the service ran as, in the way the system writes it.</summary>
   public required string AccountName { get; init; }
+
+  /// <inheritdoc cref="SetupContext.WorkingDirectory"/>
+  public string? WorkingDirectory { get; init; }
+
+  /// <inheritdoc cref="SetupContext.SharedDirectory"/>
+  public string? SharedDirectory { get; init; }
 
   /// <summary>Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</summary>
   public required TextWriter Output { get; init; }

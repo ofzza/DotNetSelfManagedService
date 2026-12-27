@@ -24,6 +24,8 @@ internal sealed class WindowsServiceManager : IServiceManager
 
   public string InstallRoot => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
 
+  public IProtectedDirectories Directories { get; } = new WindowsDirectories();
+
   public bool HasAdministratorRights => Environment.IsPrivilegedProcess;
 
   public int RunAsAdministrator(string programPath, IReadOnlyList<string> arguments, TextWriter output, TextWriter error) =>
