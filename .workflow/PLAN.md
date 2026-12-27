@@ -1,6 +1,6 @@
 # Plan
 
-`approved 2026-12-26`, revised (_`R2`_, _`R4`_, _`R6`_, _`R7`_) and approved again 2026-12-26: the segments _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_ and _`P7`_. Each segment is planned, built and tested before the next.
+`approved 2026-12-26`, revised (_`R2`_, _`R4`_, _`R6`_, _`R7`_, _`R9`_) and approved again 2026-12-27: the segments _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_, _`P7`_ and _`P8`_. Each segment is planned, built and tested before the next.
 
 _`R2`_ 2026-12-26: _`P4`_ is added. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_. Caused by _`D24`_.
 
@@ -9,6 +9,8 @@ _`R4`_ 2026-12-26: _`P3`_ is now only about accounts, and leaves users to the pr
 _`R6`_ 2026-12-26: _`P6`_ (help) is added, and _`P5`_ is planned in detail. The order is now _`P1`_, _`P4`_, _`P2`_, _`P3`_, _`P6`_, _`P5`_. Caused by _`D51`_ (SPEC.md).
 
 _`R7`_ 2026-12-26: _`P7`_ (before and after installing) is added, last in the order. Caused by _`O4`_ and _`O6`_.
+
+_`R9`_ 2026-12-27: _`P8`_ (what the review found) is added, and _`P9`_ (a safe data folder) follows it, to be planned in detail afterwards. Caused by the review of the whole library.
 
 They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_), 3.6 (_`P6`_) and 3.5 (_`P5`_) of the plan of the FamilyLinkWindows repository.
 
@@ -255,3 +257,59 @@ AfterUninstall = setup => ...,
 - Updated: both READMEs, the second example and `AGENTS.md`.
 
 Works when the second example asks in the terminal, asks for approval once, does what was answered, and can check again afterwards without an approval prompt.
+
+## _`P8`_: What the review found
+
+`approved 2026-12-27`. Built after _`P7`_.
+
+Two fresh reviewers read and tried the whole library. This segment fixes what they found, and changes the public API where that would break programs later. Serves _`S1`_ (SPEC.md).
+
+### Decisions
+
+Callbacks:
+
+- _`D72`_ (live): the four callbacks of _`D64`_ and the two of a custom account return a `Task`, and are waited for, so they can be `async`. Rejected: refusing `async` ones at the start. A callback that is not `async` returns `Task.CompletedTask` or `Task.FromResult(...)`.
+- _`D73`_ (live): `Configure` stays as it is, as setting up a builder is not `async` in .NET either. An `async` one is refused at the start with a clear message, as its errors would get lost.
+- _`D74`_ (live): `SetupContext` also has the program arguments that each installed service was installed with. An update can then keep them when it adds an answer, and a clean-up knows what to clean.
+- _`D75`_ (live): `InstallContext` becomes `AccountContext`, and `UninstallContext` becomes `AccountRemovedContext`, as both are only about the account. Both get `init` properties, so that more can be added without breaking a program.
+
+Installing and uninstalling:
+
+- _`D76`_ (live): the old version stays set aside as `~old` until the new one was accepted, and is then renamed before it is deleted. An `~old` that is found later is therefore always the good one, and is put back first. While files and services change, Ctrl+C is ignored.
+- _`D77`_ (live, refines _`D16`_): the library puts a small marker file into the folders that it creates. `--uninstall` removes a marked folder that no service uses any more, and `--install` may replace it. A folder without the marker is still refused. The clean-up of a custom account also runs when Windows has accepted the removal of the service, but only finishes it later.
+- _`D78`_ (live): a program that is not inside its own folder, for example because it was started through a link, is refused with the path to use instead.
+- _`D79`_ (live): stopping may take 90 seconds instead of 30, as 30 seconds is also the time after which .NET gives up on slow work.
+- _`D80`_ (live): any error in the middle of an installation goes back, not only the expected ones. With `--start` and `--restart`, a service that does not start no longer keeps the others from starting.
+- _`D81`_ (live, refines _`D67`_): `AfterUninstall` also waits for installed services that this version does not know.
+- _`D82`_ (live): approval is only asked for when something will change, and never by a copy that already has the rights.
+- _`D83`_ (live): `--stop` says so when a service has crashed, and Windows may therefore start it again. Rejected: cancelling that restart, as it relies on undocumented details of Windows.
+- _`D84`_ (live): a window that a callback opens in the approved copy is visible. Whether it is hidden today is checked in the virtual machine first. If it is not, nothing changes.
+
+Running:
+
+- _`D85`_ (live, refines _`D22`_): what counts is whether anybody had asked the program to stop by the time its work ended. If not, every error is a failure, with the exit code 1 and one clear line, also a cancellation, which is how .NET reports a web request that timed out. The same goes for errors while setting up or starting, and for work that stops the program after setting `Environment.ExitCode`. Once somebody has asked, nothing that happens afterwards is a failure, as the service should not be started again: the exit code is 0, and .NET logs the error. Rejected: leaving uncaught cancellations to the README. _Fragile:_ work that cancels itself at the moment the program begins to stop can look as if it had ended before. A test covers it.
+- _`D86`_ (live): `--status` keeps the exit code 0 in every state, as the command itself worked. The README says so. Rejected: separate codes for stopped and not installed.
+- _`D87`_ (live): names that cannot be the name of a folder, such as `..` or `a:b`, are refused.
+
+Skipped: another signed-in user could keep the messages of the approved copy from arriving. They gain no rights, and the exit code stays right, so only a line is added that says when nothing arrived.
+
+### Tests and documentation
+
+- Each fix gets a test that fails without it, with the stand-in for Windows.
+- In the virtual machine: all tests with real services, a password window after the approval prompt, `--stop` for a service that keeps crashing, and starting through a link.
+- The README of the library says that it is made for background work (_`D71`_, SPEC.md). Its examples watch a folder instead of serving web pages, and so do the XML documentation and the names in the tests that follow them.
+- The README also explains relative paths, the content root, where logs go, `%NAME%` in arguments, and installing from a folder that others cannot change. Its clean-up example no longer fails when there is nothing to delete, and shows a clean-up that is finished after a restart.
+- Updated: both READMEs, the examples and `AGENTS.md`.
+
+Works when all tests pass on both systems and in the virtual machine, and each finding of the review is fixed, or skipped with a reason.
+
+## _`P9`_: A safe data folder
+
+`draft 2026-12-27`. Built after _`P8`_, and planned in detail then.
+
+A program can ask for a folder that only administrators and its own services can change, and that is ready before the first start. Any user may create folders in `C:\ProgramData`, so a program that just uses one there can be handed a folder that somebody else controls. Serves _`S1`_ (SPEC.md).
+
+### Open points
+
+- [ ] _`O7`_ (from the review): what happens to a folder that already exists, and may belong to somebody else?
+- [ ] _`O8`_ (from the review): what do running by hand, several services, instances and uninstalling mean for the folder?
