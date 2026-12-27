@@ -20,7 +20,10 @@ internal sealed record ProgramEnvironment
   /// <summary>Whether the system started the program as a service.</summary>
   public bool IsService { get; init; }
 
-  /// <summary>Off in the copy that was approved, so that it can never ask again.</summary>
+  /// <summary>
+  /// Off in the copy that was approved, so that it can never ask again, neither for approval nor in the name of the
+  /// program.
+  /// </summary>
   public bool CanAskForApproval { get; init; } = true;
 
   /// <summary>How often running by hand looks whether the service has started.</summary>

@@ -11,6 +11,7 @@
 | `AccountTests.cs`               | Choosing, changing and cleaning up accounts, with `FakeServiceManager` as Windows                              |
 | `SeveralServicesTests.cs`       | Installing, updating, going back and removing several services, with `FakeServices` as Windows                 |
 | `SeveralByHandTests.cs`         | Running several services in one window                                                                         |
+| `CallbackTests.cs`              | What a program does before and after it is installed and uninstalled                                           |
 | `ApprovedCopyTests.cs`          | Passing on what the copy with administrator rights says. The prompt itself is tested by hand                   |
 | `WindowsServiceManagerTests.cs` | On Windows, finding installed services. Only reads                                                             |
 | `RealServiceTests.cs`           | Installing, controlling and removing the example as a real service, with updates, crashes and instances        |

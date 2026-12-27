@@ -52,6 +52,8 @@ The program then runs by hand, or manages itself as a service:
 
 The author of a program always chooses [which account](./src/Ofzza.SelfManagedService/README.md#choosing-an-account) its service runs as: one with few rights, one with full rights, or one of their own.
 
+A program can also [ask questions and do its own part](./src/Ofzza.SelfManagedService/README.md#before-and-after-installing) before and after it is installed or uninstalled.
+
 The same program can also be installed several times, as [separate instances](./src/Ofzza.SelfManagedService/README.md#several-instances) with their own names.
 
 Windows asks for approval before a service is changed. `--install` copies the program to `Program Files`, and also updates an installed version. See the [library's README](./src/Ofzza.SelfManagedService/README.md) for all the details, and [samples/Example](./samples/Example/README.md) for a complete program, or [samples/SeveralServices](./samples/SeveralServices/README.md) for one with [several services](./src/Ofzza.SelfManagedService/README.md#several-services).

@@ -144,7 +144,7 @@ public static class ServiceProgram
     {
       _ = EndWhenServiceStartsAsync(work.Name, environment, lifetime);
     }
-    await host.WaitForShutdownAsync(cancellationToken);
+    await IgnoreFailedWorkAsync(host, host.WaitForShutdownAsync(cancellationToken));
     return HasFailed(host) ? ReportFailure(work, environment) : ExitCodes.Done;
   }
 
@@ -195,7 +195,7 @@ public static class ServiceProgram
       {
         using (host)
         {
-          await host.StopAsync(CancellationToken.None);
+          await IgnoreFailedWorkAsync(host, host.StopAsync(CancellationToken.None));
         }
       }
     }
@@ -232,7 +232,22 @@ public static class ServiceProgram
     return ExitCodes.Failed;
   }
 
-  /// <summary>The host logs a failed worker and stops as if nothing was wrong, so it has to be found here.</summary>
+  /// <summary>
+  /// Up to version 10 of Microsoft.Extensions.Hosting, stopping a host whose work has failed looks like success.
+  /// From version 11 on, it throws the error of the work. Both are reported in the same way, by <see cref="HasFailed"/>.
+  /// </summary>
+  private static async Task IgnoreFailedWorkAsync(IHost host, Task stopping)
+  {
+    try
+    {
+      await stopping;
+    }
+    catch (Exception e) when (e is not OperationCanceledException && HasFailed(host))
+    {
+    }
+  }
+
+  /// <summary>The host has already logged the error of its work, so only the fact is needed here.</summary>
   private static bool HasFailed(IHost host) =>
     host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Any(s => s.ExecuteTask is { IsFaulted: true });
 

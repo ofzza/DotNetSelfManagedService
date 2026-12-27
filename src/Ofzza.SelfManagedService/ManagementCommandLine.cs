@@ -113,7 +113,9 @@ internal sealed record ManagementCommandLine(ManagementCommand? Command, string?
     }
     // Anywhere else, the arguments would be silently ignored, and somebody would expect them to work.
     var takesArguments = chosen == ManagementCommand.Install
-      || (chosen == ManagementCommand.Uninstall && program.Services.Any(s => (service is null || s.Key == service) && s.Definition.Account.AfterUninstall is not null));
+      || (chosen == ManagementCommand.Uninstall
+        && (program.BeforeUninstall is not null || program.AfterUninstall is not null
+          || program.Services.Any(s => (service is null || s.Key == service) && s.Definition.Account.AfterUninstall is not null)));
     return !takesArguments && rest.Count > 0
       ? Refuse($"{text} takes no other arguments, but got: {string.Join(" ", rest)}")
       : new(chosen, instance, service, rest, null);

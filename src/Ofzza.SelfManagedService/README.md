@@ -164,6 +164,44 @@ return await ServiceProgram.RunAsync(args, new ProgramDefinition
 - **Windows knows the services** as `example.web` and `example.jobs`, and in an instance as `example.web$test`.
 - **In a program with one service**, `--service` belongs to the program, like any other argument.
 
+## Before and after installing
+
+A program can ask questions before it is installed or uninstalled, and do its own part afterwards. All four are optional, and are set in the `ServiceDefinition` or the `ProgramDefinition`:
+
+| Callback          | Runs                                                                            | Can do                                         |
+| ----------------- | ------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `BeforeInstall`   | Before Windows asks for approval, in the terminal that the flag was given in    | Ask questions, change the arguments, or cancel |
+| `AfterInstall`    | With administrator rights, when it was installed or updated and everything runs | Set up what the program needs besides services |
+| `BeforeUninstall` | Like `BeforeInstall`, also when nothing is installed                            | Ask questions, change the arguments, or cancel |
+| `AfterUninstall`  | With administrator rights, once the last service is gone                        | Clean up what the program has created itself   |
+
+```csharp
+BeforeUninstall = setup =>
+{
+  if (setup.InstalledNow.Count == 0 && !Directory.Exists(@"C:\ProgramData\Example"))
+  {
+    return null;
+  }
+  Console.Write("Delete the data too? [y/n] ");
+  return Console.ReadLine() == "y" ? [.. setup.Arguments, "--remove-data"] : setup.Arguments;
+},
+AfterUninstall = setup =>
+{
+  if (setup.Arguments.Contains("--remove-data"))
+  {
+    Directory.Delete(@"C:\ProgramData\Example", recursive: true);
+    setup.Output.WriteLine("Deleted the data.");
+  }
+},
+```
+
+- **The two before** return the arguments to go on with, or `null` to cancel, which gives the exit code 1. Answers have to become arguments, as the rest runs in a copy with administrator rights that has no terminal. They should change nothing yet, as something can still go wrong. With `--install`, the arguments are also kept for the service.
+- **Never return a password**, as every user of the PC can read the arguments of a program. A custom account gets its password from [`getAccount`](#choosing-an-account).
+- **Scripts cannot answer questions.** Accept an argument for each answer, and check `Console.IsInputRedirected` before you ask.
+- **The two after** write to `setup.Output`, as `Console` may lead nowhere. When one of them fails, that is reported and the exit code is 1, but nothing is undone.
+- **`InstalledBefore` and `InstalledNow`** name the installed services. An empty `InstalledBefore` means a first installation, otherwise it is an update.
+- **`--uninstall` can be repeated.** Some things can only be deleted after a restart. When nothing is installed any more, `BeforeUninstall` decides: with `null`, nothing happens and nobody is asked for approval. Otherwise `AfterUninstall` runs again, to finish.
+
 ## Layout
 
 | File                       | Holds                                                                          |
@@ -172,6 +210,7 @@ return await ServiceProgram.RunAsync(args, new ProgramDefinition
 | `ServiceDefinition.cs`     | The public description of a service                                            |
 | `ProgramDefinition.cs`     | The public description of a program with several services                      |
 | `ManagedProgram.cs`        | What the library works with, for one service and for several                   |
+| `SetupContext.cs`          | What the callbacks before and after installing are told                        |
 | `ManagementCommandLine.cs` | Splits the command line into a management flag and the program's own arguments |
 | `ServiceCommands.cs`       | Decides what each management flag does, whatever the system                    |
 | `ProgramEnvironment.cs`    | What the library needs from outside, so that tests can replace it              |

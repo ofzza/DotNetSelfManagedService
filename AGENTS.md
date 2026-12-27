@@ -103,6 +103,7 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 - **Never make the service wait for something that any user can create**, such as a named lock or a file. Any user could then keep it from starting. That is why a program run by hand looks for the service, and not the other way round.
 - **Windows keeps the profile of a service's account in use until it is restarted**, also when the service is gone. Never delete a user before that: its folder then stays behind, in use, and Windows no longer knows about it.
 - **All services of a program run from the same folder.** Whatever replaces or removes those files affects every installed service, also those that were not chosen with `--service`.
+- **Only the first copy of a program can ask questions**, before Windows asks for approval. What was answered reaches the approved copy as arguments, and `ProgramEnvironment.CanAskForApproval` tells the two apart.
 - **The approved copy has no terminal.** Its `Console` leads nowhere, so everything goes through `ProgramEnvironment.Output` and `Error`, also from the callbacks of a program.
 - **Never put a password into a text, an exception or a record.** `AccountCredentials` is a class for that reason, as a record prints all its values.
 - **After `InstalledFiles.Remove`, the running program may have lost its own files**, so it can load no new assembly. Keep it the last step, and only write text after it.
@@ -118,7 +119,7 @@ There is no `.editorconfig` in this repository. Follow the surrounding code.
 
 `.github/workflows/ci.yml` runs on every pull request targeting `master` or `develop`, and on every push to either. It runs on an `[ubuntu-latest, windows-latest]` matrix with `fail-fast: false`. Steps: `dotnet restore DotNetSelfManagedService.slnx` → `dotnet build -c Release --no-restore` → `dotnet test --solution DotNetSelfManagedService.slnx -c Release --no-build` → `./scripts/pack.sh`. On Windows, the tests also install and remove a real service. The `.nupkg` and `.snupkg` files are uploaded as the `packages` artifact from the ubuntu leg, and a run that packs nothing is not an error. In-progress runs are cancelled only for pull requests, never for `master`.
 
-`.github/dependabot.yml` opens weekly NuGet and github-actions updates against `develop`. All NuGet updates are grouped into one pull request.
+`.github/dependabot.yml` opens weekly NuGet and github-actions updates against `develop`. All NuGet updates are grouped into one pull request. New major versions of packages are left out, as a person decides on those: for now, everything stays on .NET 10 (LTS).
 
 **A workflow alone does not block merges.** To make it mandatory, set up branch protection on `master` / `develop` in the GitHub repo settings, with `CI / ubuntu-latest` and `CI / windows-latest` as required status checks. That is a repo setting, not a file in this repository.
 

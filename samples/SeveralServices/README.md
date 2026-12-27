@@ -14,4 +14,6 @@ One program with two services. `clock` writes the time to a file every second, a
 .\SeveralServices.exe --uninstall
 ```
 
+Uninstalling asks whether to delete the files too, unless `--keep-files` or `--remove-files` is given.
+
 They write to `C:\ProgramData\SelfManagedServicePair`, in a folder for each instance, unless `--folder` is given. `Program.cs` describes the services, and `Work.cs` does their work.

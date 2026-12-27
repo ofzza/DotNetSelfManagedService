@@ -18,6 +18,10 @@ internal sealed record ManagedProgram
   public string? ArgumentsHelp { get; private init; }
   public bool AllowInstances { get; private init; }
   public bool AllowSeparateInstall { get; private init; }
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; private init; }
+  public Action<SetupContext>? AfterInstall { get; private init; }
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; private init; }
+  public Action<SetupContext>? AfterUninstall { get; private init; }
 
   /// <summary>Whether the program has names for its services, so that <c>--service</c> can choose one.</summary>
   public bool HasSeveral { get; private init; }
@@ -37,6 +41,10 @@ internal sealed record ManagedProgram
       Description = definition.Description,
       ArgumentsHelp = definition.ArgumentsHelp,
       AllowInstances = definition.AllowInstances,
+      BeforeInstall = definition.BeforeInstall,
+      AfterInstall = definition.AfterInstall,
+      BeforeUninstall = definition.BeforeUninstall,
+      AfterUninstall = definition.AfterUninstall,
       Services = [new(null, definition, configure)],
     };
   }
@@ -56,6 +64,10 @@ internal sealed record ManagedProgram
       Description = definition.Description,
       ArgumentsHelp = definition.ArgumentsHelp,
       AllowInstances = definition.AllowInstances,
+      BeforeInstall = definition.BeforeInstall,
+      AfterInstall = definition.AfterInstall,
+      BeforeUninstall = definition.BeforeUninstall,
+      AfterUninstall = definition.AfterUninstall,
       AllowSeparateInstall = definition.AllowSeparateInstall,
       HasSeveral = true,
       Services = services,

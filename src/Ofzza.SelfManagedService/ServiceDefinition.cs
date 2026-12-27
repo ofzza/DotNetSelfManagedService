@@ -44,6 +44,32 @@ public sealed record ServiceDefinition
   /// </summary>
   public string? ArgumentsHelp { get; init; }
 
+  /// <summary>
+  /// Called before <c>--install</c> changes anything or asks for approval, in the terminal that it was given in,
+  /// so it can ask questions there. Returns the program arguments to go on with, or <see langword="null"/> to
+  /// cancel. Never add a password to them, as every user of the PC can read them.
+  /// </summary>
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; init; }
+
+  /// <summary>
+  /// Called with administrator rights when the program was installed or updated, and its services run. When it
+  /// fails, they stay installed.
+  /// </summary>
+  public Action<SetupContext>? AfterInstall { get; init; }
+
+  /// <summary>
+  /// Called before <c>--uninstall</c> changes anything or asks for approval, like <see cref="BeforeInstall"/>.
+  /// Also called when nothing is installed. Return <see langword="null"/> then, unless
+  /// <see cref="AfterUninstall"/> still has something to clean up.
+  /// </summary>
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; init; }
+
+  /// <summary>
+  /// Called with administrator rights when the last service is gone, to clean up what the program has created
+  /// itself. May be called again later, see <see cref="BeforeUninstall"/>.
+  /// </summary>
+  public Action<SetupContext>? AfterUninstall { get; init; }
+
   /// <summary>What the names of all instances start with.</summary>
   internal string InstancePrefix => Name + InstanceSeparator;
 

@@ -2,9 +2,9 @@
 
 ## Next session: start here
 
-All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. Next step: build _`P7`_, which is approved, and look at the first run of CI.
+All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. Next step: the review by two fresh reviewers, in `.workflow/.temp/review-library/`, and going through their findings. CI passed on `develop`, with all real services on GitHub's Windows machine. On `master` it fails until the first merge, as the solution there is empty.
 
-Next free: D70, S2, P8, O7, L1, R8, H1, K1
+Next free: D71, S2, P8, O7, L1, R8, H1, K1
 
 ## Open questions
 
@@ -34,3 +34,4 @@ Nothing.
 - 2026-12-26: _`P6`_ implemented, and tried on Windows. The tests with real services were not run for it, and run again with _`P5`_. Approved: "Approve and commit".
 - 2026-12-26: _`P5`_ implemented. All 213 tests passed in the virtual machine, and so did Ctrl+C, the approval prompts and the clean-up after a restart, by hand. Approved: "Approve and commit".
 - 2026-12-26: _`P7`_ (before and after installing) approved, with _`R7`_: "Approve and commit". First push of `master` and `develop` to GitHub: "Push both".
+- 2026-12-27: _`P7`_ implemented, with _`D70`_. All 225 tests passed in the virtual machine, and so did the question before uninstalling, by hand. Approved: "Approve and commit". The review by two agents got its go-ahead.

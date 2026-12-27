@@ -29,6 +29,18 @@ public sealed record ProgramDefinition
   /// </summary>
   public bool AllowSeparateInstall { get; init; }
 
+  /// <inheritdoc cref="ServiceDefinition.BeforeInstall"/>
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; init; }
+
+  /// <inheritdoc cref="ServiceDefinition.AfterInstall"/>
+  public Action<SetupContext>? AfterInstall { get; init; }
+
+  /// <inheritdoc cref="ServiceDefinition.BeforeUninstall"/>
+  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; init; }
+
+  /// <inheritdoc cref="ServiceDefinition.AfterUninstall"/>
+  public Action<SetupContext>? AfterUninstall { get; init; }
+
   /// <summary>The services, in the order in which they start. They stop in reverse.</summary>
   public required IReadOnlyList<ProgramService> Services { get; init; }
 }

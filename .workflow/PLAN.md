@@ -225,7 +225,7 @@ Works when both services of the second example can be installed, updated, stoppe
 
 ## _`P7`_: Before and after installing
 
-`approved 2026-12-26`. Built after _`P5`_.
+`implemented 2026-12-27`, approved 2026-12-26. Built after _`P5`_.
 
 A program can ask questions before it is installed or uninstalled, and do its own part afterwards. Serves _`S1`_ (SPEC.md).
 
@@ -238,12 +238,14 @@ AfterUninstall = setup => ...,
 
 ### Decisions
 
-- _`D64`_ (live): all four are optional, and belong to the whole program, in `ServiceDefinition` and in `ProgramDefinition`. They get the program arguments, the instance, the service chosen with `--service`, the names of the services that are installed at that moment, and a way to write to the terminal.
+- _`D64`_ (live): all four are optional, and belong to the whole program, in `ServiceDefinition` and in `ProgramDefinition`. They get the program arguments, the instance, the service chosen with `--service`, the names of the services that were installed before and that are installed now, and a way to write to the terminal.
 - _`D65`_ (live): `BeforeInstall` and `BeforeUninstall` run before Windows asks for approval, in the terminal in which the command was given, so they can ask questions there, also over SSH. They return the program arguments to go on with, such as an added `--keep-data`. The approved copy gets those, and does not ask again. They should change nothing yet, as anything can still fail. The README warns against returning a password, as every user of the PC can read arguments.
 - _`D66`_ (live): `AfterInstall` runs with administrator rights once an installation or update has worked and all chosen services run. When it fails, the services stay, and the exit code shows it.
 - _`D67`_ (live): `AfterUninstall` runs with administrator rights once the last service of the program, or of the instance, is gone, and before its files are removed. When nothing is installed, `--uninstall` still calls `BeforeUninstall`. If that returns arguments, `AfterUninstall` runs again, so that a clean-up can be checked or finished later. If it returns null, or there is no `BeforeUninstall`, nothing happens, nobody is asked for approval, and the exit code is 0.
 - _`D68`_ (live): returning null while there is something to do cancels it. Nothing is changed, and the exit code is 1. With one of the two uninstall callbacks, `--uninstall` accepts program arguments.
 - _`D69`_ (live): there is no shorter way when the password of a custom account changes. Uninstalling and installing again works, and something shorter can be added later without breaking a program.
+
+- _`D70`_ (live): the library stays on version 10 of Microsoft's packages, the long-term one, until a person decides otherwise. A program can use version 11 with it: the error of failed work, which version 11 passes on, is reported in the same way.
 
 ### Tests and documentation
 
