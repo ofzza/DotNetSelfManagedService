@@ -38,3 +38,4 @@ Nothing.
 - 2026-12-27: two agents reviewed the whole library (`0ac21cf`), with 26 findings. Its questions are answered.
 - 2026-12-27: _`P8`_ (what the review found) approved, with _`R9`_, and _`S1`_ again with _`R8`_ and _`D71`_: "Approve and commit".
 - 2026-12-27: _`P8`_ implemented. All 257 tests passed in the virtual machine. A window after the approval prompt was hidden there, and is visible since, checked by hand. Approved: "Approve and commit".
+- 2026-12-27: fast path: a program stopped through its cancellation token no longer reports a failure by chance, which had failed a test in CI. Approved: "Approve and commit".

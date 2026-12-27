@@ -268,10 +268,14 @@ public static class ServiceProgram
     public IHostApplicationLifetime Lifetime { get; } = host.Services.GetRequiredService<IHostApplicationLifetime>();
     public bool HasFailed { get; private set; }
 
+    /// <summary>What stops the program from outside.</summary>
+    private CancellationToken _stop;
+
     private bool IsStopping => Lifetime.ApplicationStopping.IsCancellationRequested;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+      _stop = cancellationToken;
       try
       {
         await host.StartAsync(cancellationToken);
@@ -302,7 +306,7 @@ public static class ServiceProgram
     private void Decide()
     {
       var lifetime = host.Services.GetService<IHostLifetime>();
-      var wasAsked = OperatingSystem.IsWindows() && lifetime is WindowsLifetime { WasAskedToStop: true };
+      var wasAsked = _stop.IsCancellationRequested || (OperatingSystem.IsWindows() && lifetime is WindowsLifetime { WasAskedToStop: true });
       HasFailed = !wasAsked && (WorkHasFailed() || environment.ExitCode() != 0);
       // Without an exit code, Windows takes failed work for a normal end, and does not start the service again.
       if (HasFailed && OperatingSystem.IsWindows() && lifetime is ServiceBase service)
