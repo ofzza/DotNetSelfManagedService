@@ -12,6 +12,8 @@ _`R7`_ 2026-12-26: _`P7`_ (before and after installing) is added, last in the or
 
 _`R9`_ 2026-12-27: _`P8`_ (what the review found) is added, and _`P9`_ (a safe data folder) follows it, to be planned in detail afterwards. Caused by the review of the whole library.
 
+_`R11`_ 2026-12-27: _`P9`_ is planned in detail, as directories to work in instead of a data folder. Caused by _`D88`_ (SPEC.md).
+
 They are steps 3.1 (_`P1`_), 3.4 (_`P4`_), 3.2 (_`P2`_), 3.3 (_`P3`_), 3.6 (_`P6`_) and 3.5 (_`P5`_) of the plan of the FamilyLinkWindows repository.
 
 ## _`P1`_: One self-managed service
@@ -303,13 +305,53 @@ Skipped: another signed-in user could keep the messages of the approved copy fro
 
 Works when all tests pass on both systems and in the virtual machine, and each finding of the review is fixed, or skipped with a reason.
 
-## _`P9`_: A safe data folder
+## _`P9`_: Directories to work in
 
-`draft 2026-12-27`. Built after _`P8`_, and planned in detail then.
+`approved 2026-12-27`. Built after _`P8`_.
 
-A program can ask for a folder that only administrators and its own services can change, and that is ready before the first start. Any user may create folders in `C:\ProgramData`, so a program that just uses one there can be handed a folder that somebody else controls. Serves _`S1`_ (SPEC.md).
+A service starts in `C:\Windows\System32`, and any user may create folders in `C:\ProgramData`. So `--install` gives every program protected directories of its own, and a service starts in one of them. Serves _`D88`_ (SPEC.md).
+
+```
+C:\ProgramData\example\
+  .self-managed-service    says which program it belongs to
+  shared\                  all instances
+  main\                    the main service
+  $test\                   the instance "test"
+```
+
+### Decisions
+
+The directories:
+
+- _`D89`_ (live, changes _`D18`_): every program gets them, without an option. All services of an instance share its working directory. Rejected: one for each service, as they often need to share something, and only for programs that ask, as files written without a path would then still end up in `System32`.
+- _`D90`_ (live): only administrators, Windows itself and the services of the instance can open a working directory, and `shared` is open to the services of all instances. Other users can see that the directories exist, but not what is in them. The rights are set before the first start, and whenever services are added or removed.
+- _`D91`_ (live): an existing directory is only used when its marker names the program, and an administrator or Windows owns it, as every user can copy a marker but not give a directory to somebody else. When the plain name is taken by anything else, that is left alone, and a new one is created as `example-<random>`. It is found again by the same check. When there are several that pass it, `--install` stops and names them.
+- _`D92`_ (live): a service that does not find its directories does not start, and says to use `--install`. It never works somewhere else instead.
+
+What the program sees:
+
+- _`D93`_ (live): as a service, the current directory is the working directory, set before any work is set up. By hand it stays the directory of the terminal, and both paths then name that one.
+- _`D94`_ (live): `Configure` gets a `ServiceContext` instead of the name of the instance, with `Instance`, `WorkingDirectory`, `SharedDirectory`, and `Installed`: the two directories of the installed service, also by hand, or null. A program that sets up its service by hand needs those. More can be added to it without breaking a program.
+- _`D95`_ (live): the callbacks get the two directories too, or null as long as they do not exist, as before a first installation.
+
+Uninstalling:
+
+- _`D96`_ (live): `--uninstall` keeps the directories, says where they are, and that `--purge` deletes them. Empty ones are removed without a word. `--uninstall --purge` deletes the working directory of the instance, and `shared` and the rest with the last instance. It also works later, when only the directories are left.
+- _`D97`_ (live): `--purge` only means something with `--uninstall`, and is the program's own argument otherwise. It is refused with `--service` while other services of the instance stay. `BeforeUninstall` sees whether it was given, and can add it to the arguments it returns, so that a program can ask first. `AfterUninstall` runs before anything is deleted.
+
+_Fragile:_ rights on Windows are easy to get slightly wrong. The tests check them as a user without rights, and not only by reading them back.
+
+### Tests and documentation
+
+- The decisions are tested on every system, with a stand-in for the rights and owners of Windows.
+- With real services, also in CI: where a service of each account starts, that it can write there and into `shared`, but not into the directory of another instance, and that updates keep everything.
+- In the virtual machine, as `Child`: reading and changing the directories is refused, and a directory that `Child` has created first, with a copied marker, is not used.
+- The first example writes next to where it runs, without choosing a folder. The second one uses `shared`, and `--purge` instead of its own arguments.
+- Updated: both READMEs, the examples and `AGENTS.md`.
+
+Works when a program that only writes `log.txt` finds it in its working directory as a service, in the terminal's directory by hand, and nobody else on the PC can change it.
 
 ### Open points
 
-- [ ] _`O7`_ (from the review): what happens to a folder that already exists, and may belong to somebody else?
-- [ ] _`O8`_ (from the review): what do running by hand, several services, instances and uninstalling mean for the folder?
+- [x] _`O7`_ (from the review): what happens to a folder that already exists, and may belong to somebody else? Resolved by _`D91`_.
+- [x] _`O8`_ (from the review): what do running by hand, several services, instances and uninstalling mean for the folder? Resolved by _`D89`_, _`D90`_, _`D93`_ and _`D96`_.

@@ -16,6 +16,8 @@ _`R5`_ 2026-12-26: a program can explain itself with `--help`. Caused by _`D35`_
 
 _`R8`_ 2026-12-27: the library is made for background work. Caused by the review of the whole library.
 
+_`R10`_ 2026-12-27: installing gives a program protected directories to work in, and uninstalling can delete them on request. Caused by the review, and the discussion of _`P9`_ (PLAN.md).
+
 - _`D1`_ (live): the program detects whether the system started it as a service. It does the same work both ways.
 - _`D2`_ (live): `--install`, `--uninstall`, `--start`, `--stop`, `--restart` and `--status` manage the service, and nothing else happens then.
 - _`D3`_ (live): it works on Windows for now. Linux stays possible: the public API names nothing specific to Windows, except options openly marked as such, and everything specific to Windows sits behind one internal interface.
@@ -27,6 +29,7 @@ _`R8`_ 2026-12-27: the library is made for background work. Caused by the review
 - _`D35`_ (live): one program can have several services, each with settings of its own.
 - _`D51`_ (live): `--help` shows what a program offers: its management flags, its services, and its own arguments when the author describes them.
 - _`D71`_ (live): it is made for programs that work in the background. A web server has to run as a host of its own inside such a program. Direct support can be added later without breaking a program.
+- _`D88`_ (live): every installed service gets a directory to work in, and one that all instances of the program share. Only administrators and the services that need them can use them. They outlive updates and uninstalling, unless `--purge` asks to delete them.
 
 ## Size
 

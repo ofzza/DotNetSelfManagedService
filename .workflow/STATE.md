@@ -2,9 +2,9 @@
 
 ## Next session: start here
 
-All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. The review is done, and what it found is fixed (_`P8`_). Next step: go through the open points of _`P9`_ (a safe data folder), and plan it. CI passed on `develop`, with all real services on GitHub's Windows machine. On `master` it fails until the first merge, as the solution there is empty.
+All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. The review is done, and what it found is fixed (_`P8`_). Next step: build _`P9`_ (directories to work in), which is approved. CI passed on `develop`, with all real services on GitHub's Windows machine. On `master` it fails until the first merge, as the solution there is empty.
 
-Next free: D88, S2, P10, O9, L1, R10, H1, K1
+Next free: D98, S2, P10, O9, L1, R12, H1, K1
 
 ## Open questions
 
@@ -12,7 +12,7 @@ None.
 
 ## Waiting on me
 
-- The open points of _`P9`_ (PLAN.md).
+Nothing.
 
 ## Running
 
@@ -39,3 +39,4 @@ Nothing.
 - 2026-12-27: _`P8`_ (what the review found) approved, with _`R9`_, and _`S1`_ again with _`R8`_ and _`D71`_: "Approve and commit".
 - 2026-12-27: _`P8`_ implemented. All 257 tests passed in the virtual machine. A window after the approval prompt was hidden there, and is visible since, checked by hand. Approved: "Approve and commit".
 - 2026-12-27: fast path: a program stopped through its cancellation token no longer reports a failure by chance, which had failed a test in CI. Approved: "Approve and commit".
+- 2026-12-27: _`P9`_ approved, with _`D88`_ (SPEC.md): "Approve and commit".
