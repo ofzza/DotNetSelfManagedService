@@ -23,6 +23,12 @@ public sealed record SetupContext
   public required IReadOnlyList<string> InstalledNow { get; init; }
 
   /// <summary>
+  /// The program arguments that each service in <see cref="InstalledBefore"/> was installed with, by the same
+  /// names. With <c>--install</c>, new arguments replace all of these.
+  /// </summary>
+  public required IReadOnlyDictionary<string, IReadOnlyList<string>> InstalledArguments { get; init; }
+
+  /// <summary>
   /// Writes to the terminal that the program was started from. After installing or uninstalling,
   /// <see cref="Console"/> may not reach it.
   /// </summary>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Hosting;
 
 namespace Ofzza.SelfManagedService;
@@ -18,10 +19,10 @@ internal sealed record ManagedProgram
   public string? ArgumentsHelp { get; private init; }
   public bool AllowInstances { get; private init; }
   public bool AllowSeparateInstall { get; private init; }
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; private init; }
-  public Action<SetupContext>? AfterInstall { get; private init; }
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; private init; }
-  public Action<SetupContext>? AfterUninstall { get; private init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeInstall { get; private init; }
+  public Func<SetupContext, Task>? AfterInstall { get; private init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeUninstall { get; private init; }
+  public Func<SetupContext, Task>? AfterUninstall { get; private init; }
 
   /// <summary>Whether the program has names for its services, so that <c>--service</c> can choose one.</summary>
   public bool HasSeveral { get; private init; }
@@ -33,6 +34,7 @@ internal sealed record ManagedProgram
 
   public static ManagedProgram From(ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure)
   {
+    RefuseAsync(configure);
     definition.Validate();
     return new()
     {
@@ -52,6 +54,10 @@ internal sealed record ManagedProgram
   public static ManagedProgram From(ProgramDefinition definition)
   {
     ArgumentNullException.ThrowIfNull(definition.Services);
+    if (!ServiceDefinition.IsFolderName(definition.Name))
+    {
+      throw new ArgumentException($"The name of a program has to work as the name of a folder, without '$': '{definition.Name}'.");
+    }
     var services = definition.Services.Select(s => FromService(definition, s)).ToList();
     if (services.Count == 0 || services.DistinctBy(s => s.Key, StringComparer.OrdinalIgnoreCase).Count() != services.Count)
     {
@@ -74,9 +80,22 @@ internal sealed record ManagedProgram
     };
   }
 
+  /// <summary>
+  /// An <c>async</c> lambda also fits where nothing waits for it. The work would then start before it is set up,
+  /// and errors would get lost.
+  /// </summary>
+  public static void RefuseAsync(Delegate configure)
+  {
+    if (configure.Method.IsDefined(typeof(AsyncStateMachineAttribute), inherit: false))
+    {
+      throw new ArgumentException("Setting up the work of a service cannot be async, as nothing waits for it. Do it in the service itself, such as in ExecuteAsync.");
+    }
+  }
+
   private static ManagedService FromService(ProgramDefinition program, ProgramService service)
   {
     ArgumentNullException.ThrowIfNull(service.Configure);
+    RefuseAsync(service.Configure);
     if (!ServiceDefinition.IsInstanceName(service.Name))
     {
       throw new ArgumentException($"The name of a service needs 1 to {ServiceDefinition.MaxInstanceLength} letters, digits, '-' or '_', and starts with a letter or digit: '{service.Name}'.");

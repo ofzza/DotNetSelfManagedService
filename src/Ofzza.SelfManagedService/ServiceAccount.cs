@@ -30,15 +30,15 @@ public sealed class ServiceAccount
   /// Called once the service is removed, or when installing it failed after <paramref name="getAccount"/>. Delete
   /// an account here only when the program has created it.
   /// </param>
-  public static ServiceAccount Custom(Func<InstallContext, AccountCredentials?> getAccount, Action<UninstallContext>? afterUninstall = null)
+  public static ServiceAccount Custom(Func<AccountContext, Task<AccountCredentials?>> getAccount, Func<AccountRemovedContext, Task>? afterUninstall = null)
   {
     ArgumentNullException.ThrowIfNull(getAccount);
     return new(AccountKind.Custom) { GetAccount = getAccount, AfterUninstall = afterUninstall };
   }
 
   internal AccountKind Kind { get; }
-  internal Func<InstallContext, AccountCredentials?>? GetAccount { get; private init; }
-  internal Action<UninstallContext>? AfterUninstall { get; private init; }
+  internal Func<AccountContext, Task<AccountCredentials?>>? GetAccount { get; private init; }
+  internal Func<AccountRemovedContext, Task>? AfterUninstall { get; private init; }
 }
 
 internal enum AccountKind
@@ -49,18 +49,36 @@ internal enum AccountKind
 }
 
 /// <summary>What a program knows when it chooses the account of its service.</summary>
-/// <param name="Arguments">The program arguments given with <c>--install</c>.</param>
-/// <param name="Instance">The instance in lower case, or <see langword="null"/> for the main service.</param>
-/// <param name="Output">Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</param>
-public sealed record InstallContext(IReadOnlyList<string> Arguments, string? Instance, TextWriter Output);
+public sealed record AccountContext
+{
+  /// <summary>The program arguments given with <c>--install</c>.</summary>
+  public required IReadOnlyList<string> Arguments { get; init; }
 
-/// <summary>What a program knows after its service was removed.</summary>
-/// <param name="InstallArguments">The program arguments the service was started with.</param>
-/// <param name="Arguments">The program arguments given with <c>--uninstall</c>.</param>
-/// <param name="Instance">The instance in lower case, or <see langword="null"/> for the main service.</param>
-/// <param name="AccountName">The account the service ran as, in the way the system writes it.</param>
-/// <param name="Output">Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</param>
-public sealed record UninstallContext(IReadOnlyList<string> InstallArguments, IReadOnlyList<string> Arguments, string? Instance, string AccountName, TextWriter Output);
+  /// <summary>The instance in lower case, or <see langword="null"/> for the main service.</summary>
+  public string? Instance { get; init; }
+
+  /// <summary>Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</summary>
+  public required TextWriter Output { get; init; }
+}
+
+/// <summary>What a program knows once the service that used its account was removed.</summary>
+public sealed record AccountRemovedContext
+{
+  /// <summary>The program arguments the service was started with.</summary>
+  public required IReadOnlyList<string> InstalledArguments { get; init; }
+
+  /// <summary>The program arguments given with <c>--uninstall</c>.</summary>
+  public required IReadOnlyList<string> Arguments { get; init; }
+
+  /// <summary>The instance in lower case, or <see langword="null"/> for the main service.</summary>
+  public string? Instance { get; init; }
+
+  /// <summary>The account the service ran as, in the way the system writes it.</summary>
+  public required string AccountName { get; init; }
+
+  /// <summary>Writes to the terminal that the program was started from. <see cref="Console"/> may not reach it.</summary>
+  public required TextWriter Output { get; init; }
+}
 
 /// <summary>An existing account. Not a record, as its text would then include the password.</summary>
 /// <param name="name">The name, such as <c>someone</c>, <c>DOMAIN\someone</c> or <c>someone@example.com</c>.</param>

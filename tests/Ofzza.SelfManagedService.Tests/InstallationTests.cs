@@ -64,7 +64,7 @@ public sealed class InstallationTests : IDisposable
   public void Install_CopiesOnlyTheProgram_WhenItIsASingleFile()
   {
     Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, Services(), singleFile: true));
-    Assert.Equal(["example.exe"], Directory.GetFileSystemEntries(_installed).Select(f => Path.GetFileName(f)));
+    Assert.Equal([".self-managed-service", "example.exe"], Directory.GetFileSystemEntries(_installed).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
   }
 
   [Fact]
@@ -172,6 +172,88 @@ public sealed class InstallationTests : IDisposable
     Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services));
     Assert.Equal("22", Version(_installed));
     Assert.Equal(["example"], Folders);
+  }
+
+  // The files in place never ran long enough to be accepted, so the ones that were set aside are the good ones.
+  [Fact]
+  public void AnUpdateAfterACutOffOne_GoesBackToTheVersionThatWorked()
+  {
+    var services = Services(arguments => !arguments.Contains("--broken", StringComparer.Ordinal));
+    Execute(ManagementCommand.Install, services);
+    CutOffUpdate("broken");
+    WriteVersion("3");
+
+    Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Install, services, ["--broken"]));
+    Assert.Equal("11", Version(_installed));
+
+    Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services));
+    Assert.Equal("33", Version(_installed));
+    Assert.Equal(["example"], Folders);
+  }
+
+  [Fact]
+  public void TheInstalledCopy_CanFinishAnUpdateThatWasCutOff()
+  {
+    var services = Services();
+    Execute(ManagementCommand.Install, services);
+    CutOffUpdate("2");
+    services.Calls.Clear();
+
+    Assert.Equal(ExitCodes.Done, Execute(ManagementCommand.Install, services, from: _installed));
+    Assert.Equal(["stop", "change", "start", "change"], services.Calls);
+    Assert.Equal("22", Version(_installed));
+    Assert.Equal(["example"], Folders);
+  }
+
+  private void CutOffUpdate(string version)
+  {
+    Directory.Move(_installed, _installed + "~old");
+    WriteVersion(version);
+    Directory.CreateDirectory(Path.Combine(_installed, "parts"));
+    foreach (var file in (string[])["example.exe", Path.Combine("parts", "part.txt")])
+    {
+      File.Copy(Path.Combine(_source, file), Path.Combine(_installed, file));
+    }
+    File.Copy(Path.Combine(_installed + "~old", ".self-managed-service"), Path.Combine(_installed, ".self-managed-service"));
+  }
+
+  [Theory]
+  [InlineData(ManagementCommand.Install, "11")]
+  [InlineData(ManagementCommand.Uninstall, null)]
+  internal void FilesWithoutAService_AreCleanedUp_WhenTheLibraryPutThemThere(ManagementCommand command, string? version)
+  {
+    var services = Services();
+    Execute(ManagementCommand.Install, services);
+    File.WriteAllText(Path.Combine(_installed, "left.txt"), "");
+    // The power failed right after the service was removed.
+    services.State = ServiceState.NotInstalled;
+
+    Assert.Equal(ExitCodes.Done, Execute(command, services));
+    Assert.Equal(version is null ? [] : ["example"], Folders);
+    Assert.Equal(version, version is null ? null : Version(_installed));
+    Assert.False(File.Exists(Path.Combine(_installed, "left.txt")));
+  }
+
+  // Such as a link in a folder on the PATH. The service would point to a place that other users may control.
+  [Fact]
+  public void Install_RefusesAProgramThatIsNotInItsOwnFolder()
+  {
+    var services = Services();
+    var link = Path.Combine(_temp.CreateSubdirectory("Links").FullName, "example.exe");
+
+    var exitCode = new ServiceCommands(ManagedProgram.From(new ServiceDefinition { Name = "example", Account = ServiceAccount.FullRights }, (_, _) => { }), null, null, new()
+    {
+      Services = services,
+      ProgramPath = link,
+      ProgramFolder = _source,
+      Output = _output,
+      Error = _error,
+    }).Execute(ManagementCommand.Install, [], []);
+
+    Assert.Equal(ExitCodes.Failed, exitCode);
+    Assert.Empty(services.Calls);
+    Assert.Empty(Folders);
+    Assert.Contains(_source, _error.ToString(), StringComparison.Ordinal);
   }
 
   // Installed by a version of the library that did not copy the program yet.

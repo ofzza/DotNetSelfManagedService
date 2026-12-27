@@ -58,7 +58,13 @@ internal sealed class FakeServiceManager(ServiceState state = ServiceState.NotIn
     RestartsAfterCrash = restartAfterCrash;
   }
 
-  public void Delete(string name) => Do("delete", ServiceState.NotInstalled);
+  public bool Delete(string name)
+  {
+    Do("delete", ServiceState.NotInstalled);
+    return true;
+  }
+
+  public bool EndedWithError(string name) => false;
   public void Start(string name) => Do("start", ServiceState.Running);
   public bool StaysRunning(string name) => Works(Installed.Arguments);
   public void Stop(string name) => Do("stop", ServiceState.Stopped);

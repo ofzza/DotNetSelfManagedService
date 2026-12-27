@@ -41,6 +41,10 @@ internal static class ApprovedCopy
         }
       }
     }
+    else if (!exitCode.IsFaulted)
+    {
+      error.WriteLine("The copy with administrator rights did not report what it has done. Use --status to see the result.");
+    }
     return await exitCode;
   }
 
@@ -50,6 +54,10 @@ internal static class ApprovedCopy
     if (arguments is not [Flag, var name, .. var rest])
     {
       return (arguments, environment);
+    }
+    if (OperatingSystem.IsWindows())
+    {
+      WindowsHiddenStart.EndWithFirstWindow();
     }
     // Identification: the other side can see who connects, but cannot act with the rights of this side.
     var pipe = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.None, TokenImpersonationLevel.Identification);

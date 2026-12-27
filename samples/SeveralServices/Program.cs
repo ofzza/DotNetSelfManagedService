@@ -18,14 +18,14 @@ return await ServiceProgram.RunAsync(args, new ProgramDefinition
       --keep-files            With --uninstall: keep what is in ProgramData, without asking
       --remove-files          With --uninstall: delete what is in ProgramData, without asking
     """,
-  AfterInstall = setup => setup.Output.WriteLine($"Installed now: {string.Join(", ", setup.InstalledNow)}. Unless you gave another folder, look in {Folder(setup.Instance)}."),
+  AfterInstall = setup => setup.Output.WriteLineAsync($"Installed now: {string.Join(", ", setup.InstalledNow)}. Unless you gave another folder, look in {Folder(setup.Instance)}."),
   BeforeUninstall = AskAboutFiles,
-  AfterUninstall = setup =>
+  AfterUninstall = async setup =>
   {
     if (setup.Arguments.Contains("--remove-files") && Directory.Exists(Folder(setup.Instance)))
     {
       Directory.Delete(Folder(setup.Instance), recursive: true);
-      setup.Output.WriteLine($"Deleted {Folder(setup.Instance)}.");
+      await setup.Output.WriteLineAsync($"Deleted {Folder(setup.Instance)}.");
     }
   },
   Services =
@@ -49,7 +49,7 @@ return await ServiceProgram.RunAsync(args, new ProgramDefinition
 });
 
 // Runs in the terminal of whoever uninstalls it, before Windows asks for approval.
-static IReadOnlyList<string>? AskAboutFiles(SetupContext setup)
+static async Task<IReadOnlyList<string>?> AskAboutFiles(SetupContext setup)
 {
   var folder = Folder(setup.Instance);
   // Without services and files there is nothing left to do, so nobody has to approve anything.
@@ -65,10 +65,10 @@ static IReadOnlyList<string>? AskAboutFiles(SetupContext setup)
   }
   if (Console.IsInputRedirected)
   {
-    setup.Output.WriteLine("Nobody can answer here. Add --keep-files or --remove-files.");
+    await setup.Output.WriteLineAsync("Nobody can answer here. Add --keep-files or --remove-files.");
     return null;
   }
-  setup.Output.Write($"Delete the files in {folder} too? [y/n, or anything else to cancel] ");
+  await setup.Output.WriteAsync($"Delete the files in {folder} too? [y/n, or anything else to cancel] ");
   return Console.ReadLine()?.Trim().ToLowerInvariant() switch
   {
     "y" => [.. setup.Arguments, "--remove-files"],

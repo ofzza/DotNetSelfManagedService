@@ -27,14 +27,14 @@ public sealed record ServiceDefinition
 
   /// <summary>
   /// Whether the program can be installed several times, with <c>--instance &lt;name&gt;</c>. The program has to
-  /// keep the ports, data and logs of its instances apart. While this is off, <c>--instance</c> belongs to the
+  /// keep the data and logs of its instances apart, so its <c>configure</c> should take the name of the instance. While this is off, <c>--instance</c> belongs to the
   /// program, like any other argument.
   /// </summary>
   public bool AllowInstances { get; init; }
 
   /// <summary>
-  /// Whether the program can run by hand while its service runs, for example as a second web server on another
-  /// port. While this is off, running by hand is refused, and ends when the service starts.
+  /// Whether the program can run by hand while its service runs, for example to watch a second
+  /// folder. While this is off, running by hand is refused, and ends when the service starts.
   /// </summary>
   public bool AllowRunningNextToService { get; init; }
 
@@ -49,26 +49,26 @@ public sealed record ServiceDefinition
   /// so it can ask questions there. Returns the program arguments to go on with, or <see langword="null"/> to
   /// cancel. Never add a password to them, as every user of the PC can read them.
   /// </summary>
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeInstall { get; init; }
 
   /// <summary>
   /// Called with administrator rights when the program was installed or updated, and its services run. When it
   /// fails, they stay installed.
   /// </summary>
-  public Action<SetupContext>? AfterInstall { get; init; }
+  public Func<SetupContext, Task>? AfterInstall { get; init; }
 
   /// <summary>
   /// Called before <c>--uninstall</c> changes anything or asks for approval, like <see cref="BeforeInstall"/>.
   /// Also called when nothing is installed. Return <see langword="null"/> then, unless
   /// <see cref="AfterUninstall"/> still has something to clean up.
   /// </summary>
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeUninstall { get; init; }
 
   /// <summary>
   /// Called with administrator rights when the last service is gone, to clean up what the program has created
   /// itself. May be called again later, see <see cref="BeforeUninstall"/>.
   /// </summary>
-  public Action<SetupContext>? AfterUninstall { get; init; }
+  public Func<SetupContext, Task>? AfterUninstall { get; init; }
 
   /// <summary>What the names of all instances start with.</summary>
   internal string InstancePrefix => Name + InstanceSeparator;
@@ -78,11 +78,25 @@ public sealed record ServiceDefinition
   {
     ArgumentNullException.ThrowIfNull(Account);
     var maxLength = AllowInstances ? MaxNameLength - MaxInstanceLength - 1 : MaxNameLength;
-    if (string.IsNullOrWhiteSpace(Name) || Name.Length > maxLength || Name.AsSpan().ContainsAny('/', '\\', InstanceSeparator))
+    if (Name.Length > maxLength || !IsFolderName(Name))
     {
-      throw new ArgumentException($"A service name needs 1 to {maxLength} characters, and no slashes or '{InstanceSeparator}': '{Name}'.");
+      throw new ArgumentException($"A service name needs 1 to {maxLength} characters, and has to work as the name of a folder, without '{InstanceSeparator}': '{Name}'.");
     }
   }
+
+  /// <summary>
+  /// The files are installed in a folder with this name. What Windows does not allow is refused on every system,
+  /// so that a program does not only fail once it gets there.
+  /// </summary>
+  internal static bool IsFolderName(string name) =>
+    !string.IsNullOrWhiteSpace(name)
+    && !name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c, StringComparison.Ordinal) || c == InstanceSeparator)
+    && name[0] != ' ' && name[^1] is not (' ' or '.')
+    && !IsDevice(name.Split('.')[0]);
+
+  /// <summary>Windows takes these for devices, whatever follows after a dot.</summary>
+  private static bool IsDevice(string name) =>
+    name.ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" or ['C', 'O', 'M', >= '0' and <= '9'] or ['L', 'P', 'T', >= '0' and <= '9'];
 
   /// <summary>The definition of one instance, or of the main service when it is <see langword="null"/>.</summary>
   internal ServiceDefinition ForInstance(string? instance) => instance is null

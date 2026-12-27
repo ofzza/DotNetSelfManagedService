@@ -6,8 +6,8 @@ namespace Ofzza.SelfManagedService;
 public sealed record ProgramDefinition
 {
   /// <summary>
-  /// The unique name of the program. The system knows the service <c>web</c> of the program <c>example</c> as
-  /// <c>example.web</c>. It must not change between versions, and cannot contain <c>$</c>.
+  /// The unique name of the program. The system knows the service <c>watcher</c> of the program <c>example</c> as
+  /// <c>example.watcher</c>. It must not change between versions, and cannot contain <c>$</c>.
   /// </summary>
   public required string Name { get; init; }
 
@@ -30,16 +30,16 @@ public sealed record ProgramDefinition
   public bool AllowSeparateInstall { get; init; }
 
   /// <inheritdoc cref="ServiceDefinition.BeforeInstall"/>
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeInstall { get; init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeInstall { get; init; }
 
   /// <inheritdoc cref="ServiceDefinition.AfterInstall"/>
-  public Action<SetupContext>? AfterInstall { get; init; }
+  public Func<SetupContext, Task>? AfterInstall { get; init; }
 
   /// <inheritdoc cref="ServiceDefinition.BeforeUninstall"/>
-  public Func<SetupContext, IReadOnlyList<string>?>? BeforeUninstall { get; init; }
+  public Func<SetupContext, Task<IReadOnlyList<string>?>>? BeforeUninstall { get; init; }
 
   /// <inheritdoc cref="ServiceDefinition.AfterUninstall"/>
-  public Action<SetupContext>? AfterUninstall { get; init; }
+  public Func<SetupContext, Task>? AfterUninstall { get; init; }
 
   /// <summary>The services, in the order in which they start. They stop in reverse.</summary>
   public required IReadOnlyList<ProgramService> Services { get; init; }

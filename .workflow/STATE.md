@@ -2,7 +2,7 @@
 
 ## Next session: start here
 
-All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. The review is done: its findings and what is proposed for each are in `.workflow/.temp/review-library/REVIEW.md`. Its questions are answered, and the fixes are planned as _`P8`_. Next step: build _`P8`_, which is approved, then plan _`P9`_ (a safe data folder). CI passed on `develop`, with all real services on GitHub's Windows machine. On `master` it fails until the first merge, as the solution there is empty.
+All segments of the plan (`PLAN.md`) are implemented, and tested in the virtual machine. The library is finished before FamilyLinkWindows goes on: _`P7`_ (before and after installing), then a review by two fresh reviewers, then CI. Publishing waits until FamilyLinkWindows is almost done. The review is done, and what it found is fixed (_`P8`_). Next step: go through the open points of _`P9`_ (a safe data folder), and plan it. CI passed on `develop`, with all real services on GitHub's Windows machine. On `master` it fails until the first merge, as the solution there is empty.
 
 Next free: D88, S2, P10, O9, L1, R10, H1, K1
 
@@ -12,7 +12,7 @@ None.
 
 ## Waiting on me
 
-Nothing.
+- The open points of _`P9`_ (PLAN.md).
 
 ## Running
 
@@ -37,3 +37,4 @@ Nothing.
 - 2026-12-27: _`P7`_ implemented, with _`D70`_. All 225 tests passed in the virtual machine, and so did the question before uninstalling, by hand. Approved: "Approve and commit". The review by two agents got its go-ahead.
 - 2026-12-27: two agents reviewed the whole library (`0ac21cf`), with 26 findings. Its questions are answered.
 - 2026-12-27: _`P8`_ (what the review found) approved, with _`R9`_, and _`S1`_ again with _`R8`_ and _`D71`_: "Approve and commit".
+- 2026-12-27: _`P8`_ implemented. All 257 tests passed in the virtual machine. A window after the approval prompt was hidden there, and is visible since, checked by hand. Approved: "Approve and commit".

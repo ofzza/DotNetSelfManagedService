@@ -260,7 +260,7 @@ Works when the second example asks in the terminal, asks for approval once, does
 
 ## _`P8`_: What the review found
 
-`approved 2026-12-27`. Built after _`P7`_.
+`implemented 2026-12-27`, approved 2026-12-27. Built after _`P7`_.
 
 Two fresh reviewers read and tried the whole library. This segment fixes what they found, and changes the public API where that would break programs later. Serves _`S1`_ (SPEC.md).
 
@@ -277,13 +277,13 @@ Installing and uninstalling:
 
 - _`D76`_ (live): the old version stays set aside as `~old` until the new one was accepted, and is then renamed before it is deleted. An `~old` that is found later is therefore always the good one, and is put back first. While files and services change, Ctrl+C is ignored.
 - _`D77`_ (live, refines _`D16`_): the library puts a small marker file into the folders that it creates. `--uninstall` removes a marked folder that no service uses any more, and `--install` may replace it. A folder without the marker is still refused. The clean-up of a custom account also runs when Windows has accepted the removal of the service, but only finishes it later.
-- _`D78`_ (live): a program that is not inside its own folder, for example because it was started through a link, is refused with the path to use instead.
+- _`D78`_ (live): a program that is not inside its own folder, for example because it was started through a link, is refused with the path to use instead. Checked on 2026-12-27: Windows itself cannot start a program of several files through a link, so this is only a safeguard.
 - _`D79`_ (live): stopping may take 90 seconds instead of 30, as 30 seconds is also the time after which .NET gives up on slow work.
 - _`D80`_ (live): any error in the middle of an installation goes back, not only the expected ones. With `--start` and `--restart`, a service that does not start no longer keeps the others from starting.
 - _`D81`_ (live, refines _`D67`_): `AfterUninstall` also waits for installed services that this version does not know.
 - _`D82`_ (live): approval is only asked for when something will change, and never by a copy that already has the rights.
 - _`D83`_ (live): `--stop` says so when a service has crashed, and Windows may therefore start it again. Rejected: cancelling that restart, as it relies on undocumented details of Windows.
-- _`D84`_ (live): a window that a callback opens in the approved copy is visible. Whether it is hidden today is checked in the virtual machine first. If it is not, nothing changes.
+- _`D84`_ (live): a window that a callback opens in the approved copy is visible. Measured on 2026-12-27: Windows hid it, as it hides the first ordinary window of a program that was started hidden. The approved copy now uses up that first time with a window nobody sees. A borderless one does not count, and starting it minimised would open the window minimised.
 
 Running:
 

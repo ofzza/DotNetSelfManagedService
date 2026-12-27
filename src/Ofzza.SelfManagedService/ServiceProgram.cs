@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace Ofzza.SelfManagedService;
 
@@ -24,12 +25,13 @@ public static class ServiceProgram
   public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder> configure, CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(configure);
+    ManagedProgram.RefuseAsync(configure);
     return RunAsync(args, definition, (builder, _) => configure(builder), cancellationToken);
   }
 
   /// <summary>
   /// The same, for a program that allows instances. <paramref name="configure"/> also gets the name of the
-  /// instance in lower case, or <see langword="null"/> for the main service, to keep their ports and data apart.
+  /// instance in lower case, or <see langword="null"/> for the main service, to keep their data apart.
   /// </summary>
   /// <inheritdoc cref="RunAsync(string[], ServiceDefinition, Action{HostApplicationBuilder}, CancellationToken)"/>
   public static Task<int> RunAsync(string[] args, ServiceDefinition definition, Action<HostApplicationBuilder, string?> configure, CancellationToken cancellationToken = default)
@@ -122,6 +124,10 @@ public static class ServiceProgram
       });
       // Does nothing unless the system started the program as a service.
       builder.Services.AddWindowsService(options => options.ServiceName = Name);
+      if (OperatingSystem.IsWindows() && Environment.IsService)
+      {
+        builder.Services.AddSingleton<IHostLifetime, WindowsLifetime>();
+      }
       Service.Configure(builder, Line.Instance);
       return builder;
     }
@@ -129,23 +135,27 @@ public static class ServiceProgram
 
   private static async Task<int> RunOneAsync(Work work, ProgramEnvironment environment, CancellationToken cancellationToken)
   {
-    using var host = work.CreateBuilder().Build();
-    var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
-    lifetime.ApplicationStopping.Register(() =>
+    try
     {
-      // Without an exit code, Windows takes failed work for a normal end, and does not start the service again.
-      if (OperatingSystem.IsWindows() && HasFailed(host) && host.Services.GetService<IHostLifetime>() is ServiceBase service)
+      using var host = work.CreateBuilder().Build();
+      var outcome = new Outcome(host, environment);
+      await outcome.StartAsync(cancellationToken);
+      if (work.IsByHandOnly)
       {
-        service.ExitCode = ExitCodes.Failed;
+        _ = EndWhenServiceStartsAsync(work.Name, environment, outcome.Lifetime);
       }
-    });
-    await host.StartAsync(cancellationToken);
-    if (work.IsByHandOnly)
-    {
-      _ = EndWhenServiceStartsAsync(work.Name, environment, lifetime);
+      await outcome.EndAsync(host.WaitForShutdownAsync(cancellationToken));
+      return outcome.HasFailed ? ReportFailure(work, environment) : ExitCodes.Done;
     }
-    await IgnoreFailedWorkAsync(host, host.WaitForShutdownAsync(cancellationToken));
-    return HasFailed(host) ? ReportFailure(work, environment) : ExitCodes.Done;
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+      return ExitCodes.Done;
+    }
+    // As a service, the program has to crash, as Windows only then notices the failure, and logs its details.
+    catch (Exception e) when (!environment.IsService)
+    {
+      return ReportFailedStart(work, e, environment);
+    }
   }
 
   /// <summary>
@@ -165,23 +175,25 @@ public static class ServiceProgram
     }
 
     var result = ExitCodes.Done;
-    var hosts = new Stack<IHost>();
+    var starting = works[0];
+    var hosts = new Stack<(IHost Host, Outcome Outcome)>();
     var ends = new List<Task>();
     try
     {
       foreach (var work in works)
       {
+        starting = work;
         var builder = work.CreateBuilder();
         builder.Services.AddSingleton<IHostLifetime, NoLifetime>();
         var host = builder.Build();
-        hosts.Push(host);
-        await host.StartAsync(stop.Token);
-        var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+        var outcome = new Outcome(host, environment);
+        hosts.Push((host, outcome));
+        await outcome.StartAsync(stop.Token);
         if (work.IsByHandOnly)
         {
-          _ = EndWhenServiceStartsAsync(work.Name, environment, lifetime);
+          _ = EndWhenServiceStartsAsync(work.Name, environment, outcome.Lifetime);
         }
-        ends.Add(WaitForEndAsync(work, host, lifetime));
+        ends.Add(WaitForEndAsync(work, host, outcome));
       }
       environment.Output.WriteLine($"{string.Join(", ", works.Select(w => w.Name))} are running. Press Ctrl+C to stop them.");
       await Task.WhenAll(ends).WaitAsync(stop.Token);
@@ -189,33 +201,42 @@ public static class ServiceProgram
     catch (OperationCanceledException) when (stop.IsCancellationRequested)
     {
     }
+    // The rest only waits, so this one was starting.
+    catch (Exception e)
+    {
+      result = ReportFailedStart(starting, e, environment);
+      stop.Cancel();
+    }
     finally
     {
-      while (hosts.TryPop(out var host))
+      while (hosts.TryPop(out var running))
       {
-        using (host)
+        using (running.Host)
         {
-          await IgnoreFailedWorkAsync(host, host.StopAsync(CancellationToken.None));
+          await running.Outcome.EndAsync(running.Host.StopAsync(CancellationToken.None));
         }
       }
     }
     return result;
 
-    async Task WaitForEndAsync(Work work, IHost host, IHostApplicationLifetime lifetime)
+    async Task WaitForEndAsync(Work work, IHost host, Outcome outcome)
     {
       var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-      using var registration = lifetime.ApplicationStopping.Register(ended.SetResult);
+      using var registration = outcome.Lifetime.ApplicationStopping.Register(ended.SetResult);
       await ended.Task;
-      if (HasFailed(host))
+      if (stop.IsCancellationRequested)
+      {
+        return;
+      }
+      if (outcome.HasFailed)
       {
         result = ReportFailure(work, environment);
         stop.Cancel();
+        return;
       }
-      else if (!stop.IsCancellationRequested)
-      {
-        // It has only said that it wants to stop. Stopping it again at the end does no harm.
-        await host.StopAsync(CancellationToken.None);
-      }
+      // It has only said that it wants to stop. Stopping it again at the end does no harm.
+      await outcome.EndAsync(host.StopAsync(CancellationToken.None));
+      environment.Output.WriteLine($"{work.Name} has ended.");
     }
   }
 
@@ -232,24 +253,72 @@ public static class ServiceProgram
     return ExitCodes.Failed;
   }
 
-  /// <summary>
-  /// Up to version 10 of Microsoft.Extensions.Hosting, stopping a host whose work has failed looks like success.
-  /// From version 11 on, it throws the error of the work. Both are reported in the same way, by <see cref="HasFailed"/>.
-  /// </summary>
-  private static async Task IgnoreFailedWorkAsync(IHost host, Task stopping)
+  private static int ReportFailedStart(Work work, Exception problem, ProgramEnvironment environment)
   {
-    try
-    {
-      await stopping;
-    }
-    catch (Exception e) when (e is not OperationCanceledException && HasFailed(host))
-    {
-    }
+    environment.Error.WriteLine($"{work.Name} could not start: {problem.Message}");
+    return ExitCodes.Failed;
   }
 
-  /// <summary>The host has already logged the error of its work, so only the fact is needed here.</summary>
-  private static bool HasFailed(IHost host) =>
-    host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Any(s => s.ExecuteTask is { IsFaulted: true });
+  /// <summary>
+  /// Finds out whether the work of a host has failed, which the host itself only logs. What counts is whether
+  /// anybody had asked it to stop by the time its work ended. After that, nothing is a failure any more.
+  /// </summary>
+  private sealed class Outcome(IHost host, ProgramEnvironment environment)
+  {
+    public IHostApplicationLifetime Lifetime { get; } = host.Services.GetRequiredService<IHostApplicationLifetime>();
+    public bool HasFailed { get; private set; }
+
+    private bool IsStopping => Lifetime.ApplicationStopping.IsCancellationRequested;
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+      try
+      {
+        await host.StartAsync(cancellationToken);
+      }
+      catch (Exception) when (IsStopping)
+      {
+        // Its work has ended before everything was started.
+      }
+      // The last one to register is told first, so before work that ends itself when it hears of it.
+      Lifetime.ApplicationStopping.Register(Decide);
+    }
+
+    /// <summary>
+    /// From version 11 of Microsoft.Extensions.Hosting on, stopping a host whose work has failed throws the error
+    /// of the work. Before, it looks like success. The host has logged it either way.
+    /// </summary>
+    public async Task EndAsync(Task stopping)
+    {
+      try
+      {
+        await stopping;
+      }
+      catch (Exception) when (IsStopping)
+      {
+      }
+    }
+
+    private void Decide()
+    {
+      var lifetime = host.Services.GetService<IHostLifetime>();
+      var wasAsked = OperatingSystem.IsWindows() && lifetime is WindowsLifetime { WasAskedToStop: true };
+      HasFailed = !wasAsked && (WorkHasFailed() || environment.ExitCode() != 0);
+      // Without an exit code, Windows takes failed work for a normal end, and does not start the service again.
+      if (HasFailed && OperatingSystem.IsWindows() && lifetime is ServiceBase service)
+      {
+        service.ExitCode = ExitCodes.Failed;
+      }
+    }
+
+    /// <summary>
+    /// The host only cancels its work after this, so work that is cancelled already has failed, for example
+    /// because a request timed out.
+    /// </summary>
+    private bool WorkHasFailed() =>
+      host.Services.GetRequiredService<IOptions<HostOptions>>().Value.BackgroundServiceExceptionBehavior != BackgroundServiceExceptionBehavior.Ignore
+      && host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Any(s => s.ExecuteTask is { IsFaulted: true } or { IsCanceled: true });
+  }
 
   private static bool ServiceRuns(string name, ProgramEnvironment environment)
   {

@@ -9,7 +9,7 @@ internal sealed class FakeServices : IServiceManager
   public bool HasAdministratorRights { get; set; } = true;
   public List<string> Calls { get; } = [];
 
-  /// <summary>What Windows refuses, such as <c>start example.web</c>.</summary>
+  /// <summary>What Windows refuses, such as <c>start example.watcher</c>.</summary>
   public string? Refused { get; set; }
 
   /// <summary>Whether it works the next time, so that going back can succeed.</summary>
@@ -17,6 +17,18 @@ internal sealed class FakeServices : IServiceManager
 
   /// <summary>The name of a service that stops again right after it was started with <c>--broken</c>.</summary>
   public string? Breaks { get; set; }
+
+  /// <summary>The name of a service that another program holds on to, so that Windows only removes it later.</summary>
+  public string? Held { get; set; }
+
+  /// <summary>The name of a stopped service that has ended with an error.</summary>
+  public string? Crashed { get; set; }
+
+  /// <summary>What is thrown instead, when <see cref="Refused"/> is not something the library expects.</summary>
+  public Exception? Problem { get; set; }
+
+  /// <summary>Forgets a service, as if another program had finally let go of it.</summary>
+  public void Vanish(string name) => _services.Remove(name);
 
   /// <summary>All services, with their state, account and arguments.</summary>
   public string[] Installed =>
@@ -54,12 +66,14 @@ internal sealed class FakeServices : IServiceManager
     _services[definition.Name] = (service with { ProgramPath = programPath, Arguments = arguments, Account = account ?? service.Account }, state, restartAfterCrash);
   }
 
-  public void Delete(string name)
+  public bool Delete(string name)
   {
     Do("delete", name);
     Assert.Equal(ServiceState.Stopped, GetState(name));
-    _services.Remove(name);
+    return name != Held && _services.Remove(name);
   }
+
+  public bool EndedWithError(string name) => name == Crashed;
 
   public void Start(string name)
   {
@@ -92,7 +106,7 @@ internal sealed class FakeServices : IServiceManager
     if (Refused == $"{action} {name}")
     {
       Refused = RefusesOnce ? null : Refused;
-      throw new ServiceManagerException($"Refused to {action} {name}.");
+      throw Problem ?? new ServiceManagerException($"Refused to {action} {name}.");
     }
     Calls.Add($"{action} {name}");
   }

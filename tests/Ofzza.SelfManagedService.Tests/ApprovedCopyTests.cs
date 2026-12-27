@@ -35,8 +35,11 @@ public sealed class ApprovedCopyTests
   }
 
   [Fact]
-  public async Task ACopyThatEndsWithoutConnecting_IsNotWaitedFor() =>
+  public async Task ACopyThatEndsWithoutConnecting_IsNotWaitedFor()
+  {
     Assert.Equal(3, await ApprovedCopy.RunAsync([], _ => Task.FromResult(3), _output, _error).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+    Assert.Contains("did not report", _error.ToString(), StringComparison.Ordinal);
+  }
 
   [Fact]
   public async Task ACopyThatCannotBeStarted_IsReported() =>

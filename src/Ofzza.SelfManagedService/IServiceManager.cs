@@ -58,11 +58,17 @@ internal interface IServiceManager
   /// <param name="restartAfterCrash">Whether the system starts it again after a crash.</param>
   void Change(ServiceDefinition definition, string programPath, IReadOnlyList<string> arguments, AccountKind? account, bool restartAfterCrash);
 
-  /// <summary>Removes a stopped service.</summary>
-  void Delete(string name);
+  /// <summary>
+  /// Removes a stopped service. Returns <see langword="false"/> when the system has accepted that, but only does it
+  /// once other programs let go of the service.
+  /// </summary>
+  bool Delete(string name);
 
   /// <summary>Starts a service, and returns once it runs.</summary>
   void Start(string name);
+
+  /// <summary>Whether a stopped service ended with an error, so that the system may start it again. Must work without administrator rights.</summary>
+  bool EndedWithError(string name);
 
   /// <summary>Waits a few seconds, and returns whether a started service was running all the time.</summary>
   bool StaysRunning(string name);

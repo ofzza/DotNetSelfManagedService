@@ -147,7 +147,7 @@ public sealed class ManagementCommandLineTests
   {
     Assert.NotNull(Parse(["--uninstall", "--keep-data"]).Error);
 
-    var line = ManagementCommandLine.Parse(["--uninstall", "--keep-data"], Program(ServiceAccount.Custom(_ => null, _ => { })), allowSlash: true);
+    var line = ManagementCommandLine.Parse(["--uninstall", "--keep-data"], Program(ServiceAccount.Custom(_ => Task.FromResult<AccountCredentials?>(null), _ => Task.CompletedTask)), allowSlash: true);
 
     Assert.Equal(ManagementCommand.Uninstall, line.Command);
     Assert.Equal(["--keep-data"], line.ProgramArguments);

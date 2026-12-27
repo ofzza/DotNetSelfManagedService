@@ -33,9 +33,14 @@ public sealed class AccountTests : IDisposable
     install =>
     {
       services.Calls.Add($"getAccount [{string.Join("|", install.Arguments)}] {install.Instance}");
-      return cancel ? null : new("someone", "secret");
+      return Task.FromResult<AccountCredentials?>(cancel ? null : new("someone", "secret"));
     },
-    uninstall => services.Calls.Add($"afterUninstall [{string.Join("|", uninstall.InstallArguments)}] [{string.Join("|", uninstall.Arguments)}] {uninstall.Instance} {uninstall.AccountName}"));
+    async uninstall =>
+    {
+      // Not done at once, so this is only noted when the library waits for it.
+      await Task.Delay(20);
+      services.Calls.Add($"afterUninstall [{string.Join("|", uninstall.InstalledArguments)}] [{string.Join("|", uninstall.Arguments)}] {uninstall.Instance} {uninstall.AccountName}");
+    });
 
   private void AssertNoFiles() => Assert.Empty(Directory.GetFileSystemEntries(_root));
 
@@ -142,7 +147,7 @@ public sealed class AccountTests : IDisposable
   public void AProgramThatFailsToCleanUp_IsStillRemoved()
   {
     var services = new FakeServiceManager { InstallRoot = _root };
-    var account = ServiceAccount.Custom(_ => new("someone", "secret"), _ => throw new InvalidOperationException("user in use"));
+    var account = ServiceAccount.Custom(_ => Task.FromResult<AccountCredentials?>(new("someone", "secret")), _ => throw new InvalidOperationException("user in use"));
     Execute(ManagementCommand.Install, services, account);
 
     Assert.Equal(ExitCodes.Failed, Execute(ManagementCommand.Uninstall, services, account));

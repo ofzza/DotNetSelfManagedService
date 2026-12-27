@@ -11,14 +11,30 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
 {
   private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+  /// <summary>Tells the folders that this library has created from those of somebody else.</summary>
+  private const string Marker = ".self-managed-service";
+
   private readonly string _new = Path.Combine(root, serviceName + "~new");
   private readonly string _old = Path.Combine(root, serviceName + "~old");
+  private readonly string _done = Path.Combine(root, serviceName + "~done");
   private bool _oldIsAside;
   private bool _newIsInPlace;
 
   public string Folder { get; } = Path.Combine(root, serviceName);
 
   public bool HasFiles => Directory.Exists(Folder) && Directory.EnumerateFileSystemEntries(Folder).Any();
+
+  /// <summary>Whether the folder was created by this library, so that it can be replaced or removed.</summary>
+  public bool IsOurs => File.Exists(Path.Combine(Folder, Marker));
+
+  /// <summary>
+  /// Whether there is an old version that was never deleted, as an update was cut off before the new one had
+  /// proven itself. So it is the old one that is known to work.
+  /// </summary>
+  public bool HasOld => Directory.Exists(_old);
+
+  /// <summary>Whether something is left here that only this library can have created.</summary>
+  public bool HasLeftovers => IsOurs || HasOld || Directory.Exists(_new) || Directory.Exists(_done);
 
   public bool Contains(string path) => IsInside(path, Folder);
 
@@ -32,7 +48,6 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
     {
       throw new IOException($"The program is in {programFolder}, which also holds {Folder}. Move the program to a folder of its own first.");
     }
-    Recover();
     Delete(_new);
     // The list is made before anything is copied.
     string[] files = programFolder is null ? [program] : Directory.GetFiles(programFolder, "*", SearchOption.AllDirectories);
@@ -45,28 +60,31 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
       // Windows refuses to delete read-only files, so they would be in the way of the next update.
       File.SetAttributes(target, FileAttributes.Normal);
     }
+    File.WriteAllText(Path.Combine(_new, Marker), "This folder was created by the program itself, when it was installed as a service. Use --uninstall to remove it.");
     return Path.Combine(Folder, Path.GetRelativePath(source, program));
   }
 
   /// <summary>Puts the new version in place, and keeps the old one until <see cref="Keep"/> or <see cref="PutBack"/>.</summary>
-  public void Swap()
+  /// <param name="hasOldVersion">Whether a service uses the files that are there now. Otherwise they are leftovers.</param>
+  public void Swap(bool hasOldVersion)
   {
-    if (HasFiles)
+    if (!hasOldVersion)
+    {
+      Delete(_old);
+    }
+    else if (!HasOld && HasFiles)
     {
       Move(Folder, _old);
-      _oldIsAside = true;
     }
-    else
-    {
-      Delete(Folder);
-    }
+    _oldIsAside = HasOld;
+    Delete(Folder);
     Move(_new, Folder);
     _newIsInPlace = true;
   }
 
   public void PutBack()
   {
-    if (_newIsInPlace)
+    if (_newIsInPlace || _oldIsAside)
     {
       Delete(Folder);
       _newIsInPlace = false;
@@ -84,7 +102,13 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
   {
     try
     {
-      Delete(_old);
+      Delete(_done);
+      if (HasOld)
+      {
+        // In one step, as a half deleted old version must never be taken for a good one.
+        Move(_old, _done);
+        Delete(_done);
+      }
     }
     catch (Exception e) when (IsFileProblem(e))
     {
@@ -93,11 +117,13 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
 
   /// <summary>Removes the installed files, and returns whether some are only removed at the next restart.</summary>
   /// <param name="inUse">Whether the running program is one of them, so that waiting would not help.</param>
-  public bool Remove(bool inUse)
+  /// <param name="withFolder">Whether the folder itself belongs to the program.</param>
+  public bool Remove(bool inUse, bool withFolder)
   {
     Delete(_new);
     Delete(_old);
-    if (!Directory.Exists(Folder))
+    Delete(_done);
+    if (!withFolder || !Directory.Exists(Folder))
     {
       return false;
     }
@@ -163,27 +189,26 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
     services.DeleteAtRestart(folder);
   }
 
-  /// <summary>Cleans up after an update that was cut off, for example by a power failure.</summary>
-  private void Recover()
-  {
-    if (!Directory.Exists(_old))
-    {
-      return;
-    }
-    if (HasFiles)
-    {
-      Delete(_old);
-      return;
-    }
-    Delete(Folder);
-    Move(_old, Folder);
-  }
-
   private static void Delete(string folder)
   {
     if (Directory.Exists(folder))
     {
-      Retry(() => Directory.Delete(folder, recursive: true), folder);
+      Retry(() =>
+      {
+        // The marker goes last, so that the rest can still be cleaned up when this is cut off.
+        foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(e => e.Name != Marker))
+        {
+          if (entry is DirectoryInfo inner)
+          {
+            inner.Delete(recursive: true);
+          }
+          else
+          {
+            entry.Delete();
+          }
+        }
+        Directory.Delete(folder, recursive: true);
+      }, folder);
     }
   }
 
@@ -213,7 +238,7 @@ internal sealed class InstalledFiles(string root, string serviceName, IServiceMa
 
   public static bool IsFileProblem(Exception e) => e is IOException or UnauthorizedAccessException;
 
-  private static bool IsInside(string path, string folder) =>
+  public static bool IsInside(string path, string folder) =>
     (Path.GetFullPath(path) + Path.DirectorySeparatorChar).StartsWith(
       Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 }

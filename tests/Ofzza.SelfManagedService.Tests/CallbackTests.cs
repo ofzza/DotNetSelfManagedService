@@ -27,14 +27,17 @@ public sealed class CallbackTests : IDisposable
   private void Note(string name, SetupContext setup) => _services.Calls.Add(
     $"{name} [{string.Join(" ", setup.Arguments)}] {setup.Instance}/{setup.Service} [{string.Join(" ", setup.InstalledBefore)}] [{string.Join(" ", setup.InstalledNow)}]");
 
-  private Func<SetupContext, IReadOnlyList<string>?> Before(string name) => setup =>
+  private Func<SetupContext, Task<IReadOnlyList<string>?>> Before(string name) => async setup =>
   {
+    // Not done at once, so the rest only works when the library waits for it.
+    await Task.Delay(20);
     Note(name, setup);
     return _answer is null ? null : [.. setup.Arguments, .. _answer];
   };
 
-  private Action<SetupContext> After(string name) => setup =>
+  private Func<SetupContext, Task> After(string name) => async setup =>
   {
+    await Task.Delay(20);
     Note(name, setup);
     if (_fails)
     {
@@ -53,7 +56,7 @@ public sealed class CallbackTests : IDisposable
     AfterUninstall = After("after uninstall"),
     Services =
     [
-      new() { Name = "web", Account = ServiceAccount.Limited, Configure = (_, _) => { } },
+      new() { Name = "watcher", Account = ServiceAccount.Limited, Configure = (_, _) => { } },
       new() { Name = "jobs", Account = ServiceAccount.Limited, Configure = (_, _) => { } },
     ],
   };
@@ -83,18 +86,18 @@ public sealed class CallbackTests : IDisposable
     await Run(0, "--install --port 80");
 
     Assert.Equal("before install [--port 80] / [] []", _services.Calls[0]);
-    Assert.Equal("after install [--port 80 --answer] / [] [web jobs]", _services.Calls[^1]);
-    Assert.Contains("example.web Running Limited [--service web --port 80 --answer]", _services.Installed);
+    Assert.Equal("after install [--port 80 --answer] / [] [watcher jobs]", _services.Calls[^1]);
+    Assert.Contains("example.watcher Running Limited [--service watcher --port 80 --answer]", _services.Installed);
   }
 
   [Fact]
   public async Task AnUpdate_CanBeToldFromAFirstInstallation()
   {
-    await Run(0, "--install --service web --instance test");
+    await Run(0, "--install --service watcher --instance test");
     await Run(0, "--install --instance test");
 
-    Assert.Equal("before install [] test/ [web] [web]", _services.Calls[0]);
-    Assert.Equal("after install [--answer] test/ [web] [web jobs]", _services.Calls[^1]);
+    Assert.Equal("before install [] test/ [watcher] [watcher]", _services.Calls[0]);
+    Assert.Equal("after install [--answer] test/ [watcher] [watcher jobs]", _services.Calls[^1]);
   }
 
   // The approved copy has no terminal, and must not ask what has already been answered.
@@ -102,13 +105,13 @@ public sealed class CallbackTests : IDisposable
   public async Task TheAnswer_GoesToTheApprovedCopy_WhichDoesNotAskAgain()
   {
     _services.HasAdministratorRights = false;
-    await Run(7, "-Install -Service=web --port 80 --instance TEST");
-    Assert.Equal(["before install [--port 80] test/web [] []", "ask --install --service web --instance test --port 80 --answer"], _services.Calls);
+    await Run(7, "-Install -Service=watcher --port 80 --instance TEST");
+    Assert.Equal(["before install [--port 80] test/watcher [] []", "ask --install --service watcher --instance test --port 80 --answer"], _services.Calls);
 
     _services.HasAdministratorRights = true;
-    await Run(0, "--install --service web --instance test --port 80 --answer", isApprovedCopy: true);
+    await Run(0, "--install --service watcher --instance test --port 80 --answer", isApprovedCopy: true);
     Assert.DoesNotContain(_services.Calls, c => c.StartsWith("before", StringComparison.Ordinal));
-    Assert.Equal("after install [--port 80 --answer] test/web [] [web]", _services.Calls[^1]);
+    Assert.Equal("after install [--port 80 --answer] test/watcher [] [watcher]", _services.Calls[^1]);
   }
 
   [Fact]
@@ -131,8 +134,8 @@ public sealed class CallbackTests : IDisposable
   {
     await Run(0, "--install");
 
-    await Run(0, "--uninstall --service web");
-    Assert.Equal(["before uninstall [] /web [web jobs] [web jobs]", "stop example.web", "delete example.web"], _services.Calls);
+    await Run(0, "--uninstall --service watcher");
+    Assert.Equal(["before uninstall [] /watcher [watcher jobs] [watcher jobs]", "stop example.watcher", "delete example.watcher"], _services.Calls);
 
     await Run(0, "--uninstall --remove-data");
     Assert.Equal(["before uninstall [--remove-data] / [jobs] [jobs]", "stop example.jobs", "delete example.jobs", "after uninstall [--remove-data --answer] / [jobs] []"], _services.Calls);
@@ -209,6 +212,49 @@ public sealed class CallbackTests : IDisposable
     Assert.Equal("after install [--answer] / [] [example]", _services.Calls[^1]);
     await Run(0, program, "--uninstall --remove-data");
     Assert.Equal("after uninstall [--remove-data] / [example] []", _services.Calls[^1]);
+  }
+
+  // Otherwise an answer that is added in an update would silently replace everything that was kept.
+  [Fact]
+  public async Task TheCallbacks_KnowWhatEachServiceWasInstalledWith()
+  {
+    List<string> seen = [];
+    var program = ManagedProgram.From(Program with
+    {
+      BeforeInstall = setup =>
+      {
+        Look("before", setup);
+        return Task.FromResult<IReadOnlyList<string>?>(setup.Arguments);
+      },
+      AfterUninstall = setup =>
+      {
+        Look("after", setup);
+        return Task.CompletedTask;
+      },
+    });
+    void Look(string when, SetupContext setup) =>
+      seen.Add($"{when} {string.Join(", ", setup.InstalledArguments.OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => $"{s.Key}: {string.Join(" ", s.Value)}"))}");
+
+    _answer = [];
+    await Run(0, program, "--install --instance test --service watcher --port 80");
+    await Run(0, program, "--install --instance test --service jobs --port 81");
+    await Run(0, program, "--uninstall --instance test");
+
+    Assert.Equal(["before ", "before watcher: --port 80", "after jobs: --port 81, watcher: --port 80"], seen);
+  }
+
+  [Fact]
+  public async Task AfterUninstall_WaitsForAServiceOfAnotherVersion()
+  {
+    var older = Program with { Services = [.. Program.Services, new() { Name = "old", Account = ServiceAccount.Limited, Configure = (_, _) => { } }] };
+    var newer = Program with { Services = [Program.Services[0]] };
+    await Run(0, ManagedProgram.From(older), "--install");
+    await Run(0, ManagedProgram.From(older), "--uninstall --service jobs");
+
+    await Run(0, ManagedProgram.From(newer), "--uninstall --service watcher");
+
+    Assert.DoesNotContain(_services.Calls, c => c.StartsWith("after", StringComparison.Ordinal));
+    Assert.Single(_services.Installed);
   }
 
   [Fact]

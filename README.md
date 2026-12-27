@@ -31,7 +31,7 @@ Give your program's `Main` to the library, with the name of the service and the 
 using Microsoft.Extensions.DependencyInjection;
 using Ofzza.SelfManagedService;
 
-return await ServiceProgram.RunAsync(args, new()
+return await ServiceProgram.RunAsync(args, new ServiceDefinition
 {
   Name = "example",
   DisplayName = "Example service",

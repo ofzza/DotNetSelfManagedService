@@ -89,6 +89,11 @@ internal static class WindowsAccounts
     {
       return null;
     }
+    // For example when the domain cannot be reached, or the name is too long.
+    catch (Exception e) when (e is Win32Exception or ArgumentException)
+    {
+      throw new ServiceManagerException($"Windows could not look up the account {name}: {e.Message}");
+    }
   }
 
   private static void Check(uint status, string name)

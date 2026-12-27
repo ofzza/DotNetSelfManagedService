@@ -15,6 +15,8 @@ namespace Ofzza.SelfManagedService;
 internal sealed class WindowsServiceManager : IServiceManager
 {
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+  /// <summary>Clearly longer than the 30 seconds after which .NET itself gives up on slow work.</summary>
+  private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(90);
   private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
   /// <summary>The time a new version has to keep running to be accepted. Shorter than the wait after a crash.</summary>
@@ -165,20 +167,21 @@ internal sealed class WindowsServiceManager : IServiceManager
     }
   }
 
-  public void Delete(string name)
+  public bool Delete(string name)
   {
     using (var service = Open(name, ServiceAccess.Delete))
     {
       if (!DeleteService(service))
       {
+        if (Marshal.GetLastPInvokeError() == AlreadyDeleted)
+        {
+          throw new ServiceManagerException($"{name} is already being removed. Close other programs that use it, such as the Services window, or restart Windows.");
+        }
         throw Failure($"Windows could not remove {name}");
       }
     }
     // Windows only removes it once every program has let go of it.
-    if (!WaitUntil(() => GetState(name) == ServiceState.NotInstalled))
-    {
-      throw new ServiceManagerException($"{name} will be removed once other programs, such as the Services window, let go of it. Close them, or restart Windows.");
-    }
+    return WaitUntil(() => GetState(name) == ServiceState.NotInstalled);
   }
 
   public void Start(string name)
@@ -194,7 +197,7 @@ internal sealed class WindowsServiceManager : IServiceManager
     {
       throw new ServiceManagerException(status.CurrentState == StartPending
         ? $"{name} is still starting after {Timeout.TotalSeconds:0} seconds."
-        : $"{name} stopped again right after it was started (code {status.ExitCode}). Run it by hand to see why.");
+        : $"{name} stopped again right after it was started (code {status.ExitCode}). Look into the Application log of Windows' Event Viewer, or run it by hand to see why.");
     }
   }
 
@@ -205,10 +208,16 @@ internal sealed class WindowsServiceManager : IServiceManager
     {
       throw Failure($"{name} could not be stopped");
     }
-    if (!WaitUntil(() => Query(service).CurrentState == StateStopped))
+    if (!WaitUntil(() => Query(service).CurrentState == StateStopped, StopTimeout))
     {
-      throw new ServiceManagerException($"{name} has not stopped after {Timeout.TotalSeconds:0} seconds.");
+      throw new ServiceManagerException($"{name} has not stopped after {StopTimeout.TotalSeconds:0} seconds.");
     }
+  }
+
+  public bool EndedWithError(string name)
+  {
+    using var service = TryOpen(name, ServiceAccess.QueryStatus);
+    return service is not null && Query(service) is { CurrentState: StateStopped, ExitCode: not (0 or NeverStarted) };
   }
 
   public bool StaysRunning(string name) => !WaitUntil(() => GetState(name) != ServiceState.Running, ProofTime);
@@ -320,6 +329,8 @@ internal sealed class WindowsServiceManager : IServiceManager
   private const int DoesNotExist = 1060;
   private const int CannotAcceptControl = 1061;
   private const int NotActive = 1062;
+  private const int AlreadyDeleted = 1072;
+  private const uint NeverStarted = 1077;
   private const int Declined = 1223;
 
   [Flags]

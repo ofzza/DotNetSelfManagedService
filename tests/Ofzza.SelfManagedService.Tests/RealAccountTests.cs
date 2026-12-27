@@ -55,6 +55,54 @@ public sealed class RealAccountTests : IDisposable
     Run(0, $@"\ServiceProfiles\{Service}", "--uninstall");
   }
 
+  // Windows hides the first ordinary window of a program that was started hidden, as the approved copy is.
+  [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  public async Task AWindowOfTheApprovedCopy_CanBeSeen()
+  {
+    using var output = new StringWriter();
+    Environment.SetEnvironmentVariable("TEST_ACCOUNT_KIND", "window");
+    try
+    {
+      await ApprovedCopy.RunAsync(["--install"], async all =>
+      {
+        // As with the approval prompt, but without the prompt, as these tests have the rights already.
+        using var process = Process.Start(new ProcessStartInfo(Program, all) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!;
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return process.ExitCode;
+      }, output, output);
+    }
+    finally
+    {
+      Environment.SetEnvironmentVariable("TEST_ACCOUNT_KIND", null);
+    }
+
+    Assert.Contains("The window is visible.", output.ToString(), StringComparison.Ordinal);
+  }
+
+  // To .NET, a request that timed out looks the same as work that was stopped.
+  [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  public void WorkThatTimesOut_IsStartedAgain()
+  {
+    Run(0, "is running", "--install", "--file", File1, "--end", "timeout");
+    Who();
+    Who();
+  }
+
+  // Such work looks as if it had ended before, but only because it is quicker than everything else.
+  [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
+  public void AStoppedService_StaysStopped_HoweverItsWorkEnds()
+  {
+    Run(0, "is running", "--install", "--file", File1, "--end", "early");
+    Who();
+
+    Run(0, "has stopped", "--stop");
+    // Windows waits 5 seconds before it starts a failed service again.
+    Thread.Sleep(TimeSpan.FromSeconds(8));
+
+    Run(0, "stopped", "--status");
+    Assert.False(File.Exists(File1));
+  }
+
   [Fact(Skip = RealServiceTests.NotEnabled, SkipUnless = nameof(Enabled))]
   public void ACustomAccount_IsUsed_AndSurvivesUpdates()
   {
