@@ -38,7 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
     <!-- The tests replace Windows with a stand-in, which is not part of the public API -->
     <InternalsVisibleTo Include="Ofzza.SelfManagedService.Tests" />
   </ItemGroup>
